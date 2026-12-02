@@ -12,7 +12,7 @@ function Login() {
         <div className="text-sm text-slate-500 mb-6">MIS</div>
         {err && (
           <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
-            {err === "AccessDenied" ? "Sign in with your printx.net Google account." : "Sign-in failed. Try again."}
+            {err === "AccessDenied" ? "Sign in with your printx.net Google account." : <>Sign-in failed. Try again.<div className="mt-1 text-xs opacity-70">Error code: {err}{err === "OAuthCallback" ? " — check GOOGLE_CLIENT_SECRET" : err === "Configuration" ? " — check NEXTAUTH_SECRET / NEXTAUTH_URL" : ""}</div></>}
           </div>
         )}
         <button className="btn-primary w-full justify-center py-2.5" onClick={() => signIn("google", { callbackUrl: "/" })}>
