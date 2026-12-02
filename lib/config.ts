@@ -21,7 +21,7 @@ export const SHEETS = {
   legacyAP: process.env.SHEET_LEGACY_AP || "1-NCsDtpjguEcGqenUHC7TP3m4m7vVW3gfTl_tBVunF4",
   legacyAR: process.env.SHEET_LEGACY_AR || "1swIZnCx2QxqhFAk01_uW5uX3X7ITt53coX5qWtEqW-U",
   // New sheet for this portal's own data (Products notes, Audit Log). Editor. Created by you — see README.
-  portal: process.env.SHEET_PORTAL || (DEMO ? "demo-portal" : ""),
+  portal: process.env.SHEET_PORTAL || (DEMO ? "demo-portal" : "132Ui2kBXTecs64MkBIi16zDIJvPYCtX1rJYOnADQBA0"), // Print X MIS Data
 };
 
 export const LINKS = {
