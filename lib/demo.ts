@@ -233,16 +233,51 @@ function demoOps(spreadsheetId: string, tab: string): string[][] | null {
       ["White BOPP", "Clear BOPP", "Metallic BOPP", "White Paper", "PET Film 30\"", "Matte Laminate", "Gloss Laminate", "Soft Touch Lam"].forEach((d, i) => rows.push([`ST-${100 + i}`, d, i === 4 ? '30"' : '13"', n0(rnd() * 60000), String(1 + Math.floor(rnd() * 12)), (0.02 + rnd() * 0.08).toFixed(3), pick(["Avery", "UPM Raflatac", "Mactac"]), n0(10000)]));
       return rows;
     }
-    if (tab === "LT AR") {
-      const rows = [["Imported", iso(today()), "By", "hugh@printx.net", "File", "ARAging.txt", "Rows", "20"], ["CustomerName", "InvoiceNo", "InvoiceDate", "DueDate", "InvoiceTotal", "Balance"]];
-      for (let i = 0; i < 24; i++) { const d = back(Math.floor(rnd() * 110)); const amt = rnd() * 15000; rows.push([pick(["Elite Manufacturing & Packaging", "Elite Manufacturing & Packaging", "JNX", "International Paper Box", "Bucked Up"]), String(4800 + i), iso(d), iso(new Date(d.getTime() + 60 * 864e5)), amt.toFixed(2), (rnd() > 0.2 ? amt : amt / 2).toFixed(2)]); }
+    if (tab === "AP Bills") {
+      const rows = [["id", "vendor", "method", "category", "invoiceNo", "dueDate", "amount", "amountNote", "status", "paidDate", "recurring", "dueDay", "notes", "updatedBy", "updatedAt"]];
+      const one = (v: string, m: string, c: string, d: number, a: number, note = "", st = "Open") => rows.push([`b${rows.length}`, v, m, c, "", iso(fwd(d)), a.toFixed(2), note, st, st === "Paid" ? iso(back(2)) : "", "", "", "", "", ""]);
+      one("Green Bay", "CC - AMEX", "Materials", 8, 17358.11); one("Green Bay", "CC - AMEX", "Materials", 9, 14628.11); one("Avery Dennison", "CC - AMEX", "Materials", -30, 62780.26); one("Avery Dennison", "CC - AMEX", "Materials", -17, 49533.26); one("Avery Dennison", "CC - AMEX", "Materials", 4, 51797.78);
+      one("Eddy - Payroll", "ACH - Chase", "Payroll & Staffing", 3, 40000, "<"); one("Eddy - Payroll", "ACH - Chase", "Payroll & Staffing", 18, 40000, "<"); one("Print Rush (Equipment Lease)", "ACH - Chase", "Equipment & Leases", -1, 83333.33);
+      one("Packaging HQ", "ACH - Chase", "Materials", 2, 16308.06); one("Packaging HQ", "ACH - Chase", "Materials", 9, 45795.69); one("Package Ink", "ACH - Chase", "Materials", 16, 45864.62); one("Package Ink", "ACH - Chase", "Materials", 0, 113792.91);
+      one("HP Indigo", "ACH - Chase", "Ink & Service", 14, 60245.41); one("HP Indigo", "ACH - Chase", "Ink & Service", 11, 1192.11); one("Mulligan Staffing", "ACH - Chase", "Payroll & Staffing", 3, 10592.92); one("Kocher & Beck", "ACH - Chase", "Tooling & Parts", 7, 459);
+      one("E-Supplements (Building Rent)", "ACH - Chase", "Rent & Utilities", -1, 23180, "", "Paid");
+      const auto = (v: string, m: string, c: string, day: string, a: number, note = "") => rows.push([`a${rows.length}`, v, m, c, "", "", a.toFixed(2), note, "Open", "", "Monthly", day, "", "", ""]);
+      auto("HPFS (Paid by PR)", "Auto Pay - Chase", "Equipment & Leases", "3", 43928.1); auto("SBA Loan (Paid by PR)", "Auto Pay - Chase", "Loans", "5", 2518); auto("Navitas Credit (Paid by PR)", "Auto Pay - Chase", "Loans", "15", 8898.2);
+      auto("Select Health (Medical)", "Auto Pay - Chase", "Insurance & Benefits", "1", 3818); auto("Rocky Mountain Power", "Auto Pay - Chase", "Rent & Utilities", "20", 7000, "~"); auto("Vineyard City (Water)", "Auto Pay - Chase", "Rent & Utilities", "28", 500); auto("Republic Services (Trash)", "Auto Pay - AMEX", "Rent & Utilities", "10", 320.31);
       return rows;
     }
-    if (tab === "LT AP") {
-      const rows = [["Imported", iso(today()), "By", "hugh@printx.net", "File", "APAging.txt", "Rows", "12"], ["VendorName", "BillNo", "BillDate", "DueDate", "Amount", "Balance"]];
-      for (let i = 0; i < 14; i++) { const d = back(Math.floor(rnd() * 80)); const amt = rnd() * 25000; rows.push([pick(["HP Indigo", "Avery Dennison", "UPM Raflatac", "Kocher & Beck", "GM"]), "B" + (900 + i), iso(d), iso(new Date(d.getTime() + 30 * 864e5)), amt.toFixed(2), amt.toFixed(2)]); }
+    if (tab === "AP Vendors") return [["id", "name", "description", "paymentType", "category", "contact", "phone", "email", "terms", "notes", "updatedBy", "updatedAt"],
+      ["v1", "HP Indigo", "HP ink click charge and monthly service", "ACH", "Ink & Service", "", "1-800-204-6344", "", "", "", "", ""], ["v2", "Avery Dennison", "BOPP material supplier", "CC", "Materials", "", "", "", "", "", "", ""],
+      ["v3", "Green Bay", "BOPP material supplier", "CC", "Materials", "", "920-337-1800", "", "", "Pay over the phone", "", ""], ["v4", "Achem", "Laminate supplier", "CC", "Materials", "Isabel Arriaga", "562-802-0998 x 1110", "", "", "", "", ""],
+      ["v5", "Kocher & Beck", "Die supplier", "CC", "Tooling & Parts", "", "", "", "", "", "", ""], ["v6", "GM (Grafisk Maskinfabrik)", "Finisher OEM, parts", "ACH", "Tooling & Parts", "", "", "", "", "", "", ""]];
+    if (tab === "AP Credits") {
+      const rows = [["id", "vendor", "kind", "date", "amount", "note", "by", "at"], ["c0", "Calyx", "credit", "", "30000", "Starting credit", "", ""]];
+      [187.5, 800.63, 130, 260, 780, 260, 785.41, 121.43, 2294.68, 1028.25, 763.66, 516.84, 1055.03, 2167.76].forEach((a, i) => rows.push([`c${i + 1}`, "Calyx", "use", "", String(a), "Apply to credits", "", ""]));
       return rows;
     }
+    if (tab === "Cash Balances") {
+      const rows = [["id", "date", "chase", "amexCurrent", "amexStatement", "amexStatementStatus", "notes", "by", "at"]];
+      for (let i = 45; i >= 0; i--) { const d = back(i); if (!weekday(d)) continue; rows.push([`cb${i}`, iso(d), (450000 + rnd() * 180000).toFixed(2), (20000 + rnd() * 40000).toFixed(2), i === 0 ? "17395.59" : "", i === 0 ? "Not Paid" : "", "", "", ""]); }
+      return rows;
+    }
+    if (tab === "AR Invoices") {
+      const rows = [["id", "invoiceDate", "invoiceNo", "po", "account", "name", "amount", "dueDate", "status", "paidAmount", "paidDate", "notes", "type", "updatedBy", "updatedAt"]];
+      const accts: [string, string][] = [["EMP", "Nutricost"], ["EMP", "JNX"], ["EMP", "Nutricost"], ["BUP", "Bucked Up"], ["GRM", "Gorilla Mind"], ["TZO", "Type Zero"], ["IPB", "International Paper Box"]];
+      const sched = scheduleRows("SHIPPED");
+      const pos = [...new Set(sched.slice(1).map((r) => r[0]).filter((p) => /^(PRX|IPB)-/.test(p || "")))];
+      seed = 707;
+      for (let i = 0; i < 260; i++) {
+        const d = back(Math.floor(rnd() * 200));
+        const [acct, name] = pick(accts);
+        const amt = 200 + rnd() * 18000;
+        const due = new Date(d.getTime() + 30 * 864e5);
+        const age = Math.round((today().getTime() - due.getTime()) / 864e5);
+        const paid = age > 75 ? rnd() > 0.15 : age > 20 ? rnd() > 0.45 : rnd() > 0.9;
+        rows.push([`r${i}`, iso(d), String(4000 + i), pos.length ? pick(pos) : "PRX-" + i, acct, name, amt.toFixed(2), iso(due), paid ? "Paid" : "Open", paid ? amt.toFixed(2) : "0", paid ? iso(due) : "", "", "Invoice", "", ""]);
+      }
+      return rows;
+    }
+    if (tab === "Cost Rates") return [["id", "product", "materialPerFt", "inkPerFt", "laborPerFt", "otherPerFt", "updatedBy", "updatedAt"]];
     if (tab === "LT Job Cost") {
       const rows = [["Imported", iso(today()), "By", "hugh@printx.net", "File", "JobCost.txt", "Rows", "30"], ["TicketNo", "CustomerName", "Description", "ShipDate", "TotalPrice", "EstTotalCost", "ActTotalCost", "ActMaterial", "ActLabor"]];
       for (let i = 0; i < 30; i++) { const price = 800 + rnd() * 12000; const est = price * (0.3 + rnd() * 0.3); const act = est * (0.85 + rnd() * 0.5); rows.push([String(9500 + i), pick(["Elite Manufacturing & Packaging", "JNX", "International Paper Box"]), pick(PRODUCTS), iso(back(Math.floor(rnd() * 40))), price.toFixed(2), est.toFixed(2), act.toFixed(2), (act * 0.6).toFixed(2), (act * 0.3).toFixed(2)]); }

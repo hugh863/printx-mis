@@ -17,6 +17,9 @@ export const SHEETS = {
   timecards: process.env.SHEET_TIMECARDS || "1buaZRqzSq4kJI3XGv6pKMlzPZVukiACJ98gt993gjmo",
   // Print X 2027 Strategies (owned by hugh@printx.net)
   strategies: process.env.SHEET_STRATEGIES || "182klzptFIQCKogMa6GD8ft-nVmTMgAFLMWPphyOyQso",
+  // Legacy finance sheets (owned by hugh@printrush.net) — read once by the migration, then retired
+  legacyAP: process.env.SHEET_LEGACY_AP || "1-NCsDtpjguEcGqenUHC7TP3m4m7vVW3gfTl_tBVunF4",
+  legacyAR: process.env.SHEET_LEGACY_AR || "1swIZnCx2QxqhFAk01_uW5uX3X7ITt53coX5qWtEqW-U",
   // New sheet for this portal's own data (Products notes, Audit Log). Editor. Created by you — see README.
   portal: process.env.SHEET_PORTAL || (DEMO ? "demo-portal" : ""),
 };

@@ -20,9 +20,12 @@ One login for the whole company. Pages read live from the existing Print X Googl
 | | HP Press Issues | Print X HP Press Issues Log | all |
 | | Dies & Tooling | Machine Maintenance › Dies, Die Copies, Die Orders | all |
 | | Inventory | Label Traxx import + SURPLUS + Spare Parts | all |
-| Accounting | P&L, Sales by Tier | Print X Financials - 2026 | admin |
-| | AR, AP, Job Costing | Label Traxx exports (Imports page) | admin |
-| | Label Traxx Imports | upload .txt exports | admin |
+| Accounting | Cash & Overview | portal: Cash Balances + AP + AR | admin |
+| | Accounts Payable (bills by AMEX / ACH, auto-pays, vendors, vendor credits) | portal: AP Bills, AP Vendors, AP Credits | admin |
+| | Accounts Receivable (aging by customer, invoices, payments, sales by month) | portal: AR Invoices | admin |
+| | Job Costing (shipped jobs × AR revenue by PO × standard cost rates) | SHIPPED + AR Invoices + Cost Rates (+ Label Traxx actuals) | admin |
+| | P&L, Sales by Tier | Print X Financials - 2026 | admin |
+| | Imports & Migration | one-time copy of the old finance sheets; Label Traxx uploads | admin |
 | Strategy | Initiatives | Portal Data › Initiatives + 2027 Strategies sheet | managers |
 
 Orders edits (Status, Due, ETA, Admin notes) write straight to the Production Schedule. Before writing, the portal re-reads the row and checks the PO # and Ticket # still match. If someone moved rows in the meantime, the save is refused instead of hitting the wrong job. Every write is logged to Portal Data › Audit Log.
@@ -51,6 +54,12 @@ Orders edits (Status, Due, ETA, Admin notes) write straight to the Production Sc
 npm install
 npm run dev     # no env vars = demo data, signed in as admin
 ```
+
+## Accounting data
+
+AP, AR, vendors, vendor credits, cash balances and cost rates are **owned by the portal**. They're stored in the Print X Portal Data sheet, one tab each (`AP Bills`, `AP Vendors`, `AP Credits`, `Cash Balances`, `AR Invoices`, `Cost Rates`). The tabs are created automatically. Edit them on the Accounting pages, not in the sheet.
+
+One-time move off the old sheets: share **Current Outstanding AP** and **PRX Current Finance** with the service account (Viewer, from hugh@printrush.net). Then open **Accounting › Imports & Migration** and click **Copy into portal** for AP and AR. The "PRX Payment Information" tab (bank account and routing numbers) is never read. After you've checked the numbers, stop updating those sheets.
 
 ## Notes
 

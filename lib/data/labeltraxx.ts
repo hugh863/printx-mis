@@ -9,9 +9,7 @@ import { audit } from "./portal";
 // getDataset() with API calls — the pages only depend on this module.
 export const DATASETS = {
   inventory: { tab: "LT Inventory", label: "Inventory (stock / roll stock)", hint: "Label Traxx stock or inventory report" },
-  ar: { tab: "LT AR", label: "Accounts Receivable", hint: "Open invoices / AR aging export" },
-  ap: { tab: "LT AP", label: "Accounts Payable", hint: "Open payables / AP aging export" },
-  jobcost: { tab: "LT Job Cost", label: "Job Costing", hint: "Job cost / estimate vs actual export by ticket" },
+  jobcost: { tab: "LT Job Cost", label: "Job cost actuals (optional)", hint: "Label Traxx job cost export by ticket — replaces standard cost on Job Costing for matching tickets" },
 } as const;
 export type DatasetKey = keyof typeof DATASETS;
 

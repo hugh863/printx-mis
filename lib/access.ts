@@ -4,7 +4,7 @@ export type PageKey =
   | "overview" | "scorecards"
   | "orders" | "prepress" | "urgent" | "shipping"
   | "production" | "capacity" | "quality" | "people" | "maintenance" | "press-issues" | "dies" | "inventory"
-  | "finance" | "sales" | "ar" | "ap" | "jobcost" | "imports"
+  | "cash" | "finance" | "sales" | "ar" | "ap" | "jobcost" | "imports"
   | "initiatives";
 
 const ALL: Role[] = ["admin", "manager", "operator"];
@@ -26,12 +26,13 @@ export const PAGES: { key: PageKey; href: string; label: string; group: string; 
   { key: "press-issues", href: "/press-issues", label: "HP Press Issues", group: "Operations", roles: ALL },
   { key: "dies", href: "/dies", label: "Dies & Tooling", group: "Operations", roles: ALL },
   { key: "inventory", href: "/inventory", label: "Inventory", group: "Operations", roles: ALL },
+  { key: "cash", href: "/accounting", label: "Cash & Overview", group: "Accounting", roles: ADM },
   { key: "finance", href: "/finance", label: "P&L", group: "Accounting", roles: ADM },
   { key: "sales", href: "/sales", label: "Sales by Tier", group: "Accounting", roles: ADM },
   { key: "ar", href: "/accounting/ar", label: "Accounts Receivable", group: "Accounting", roles: ADM },
   { key: "ap", href: "/accounting/ap", label: "Accounts Payable", group: "Accounting", roles: ADM },
   { key: "jobcost", href: "/accounting/job-cost", label: "Job Costing", group: "Accounting", roles: ADM },
-  { key: "imports", href: "/accounting/imports", label: "Label Traxx Imports", group: "Accounting", roles: ADM },
+  { key: "imports", href: "/accounting/imports", label: "Imports & Migration", group: "Accounting", roles: ADM },
   { key: "initiatives", href: "/initiatives", label: "Initiatives", group: "Strategy", roles: MGR },
 ];
 

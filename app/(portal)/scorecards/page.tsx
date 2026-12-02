@@ -8,9 +8,9 @@ import { getQuality } from "@/lib/data/quality";
 import { getMaintenance, getPressIssues } from "@/lib/data/maintenance";
 import { getUrgent, totals } from "@/lib/data/urgent";
 import { getTimecards } from "@/lib/data/ops";
-import { col, getDataset, nval, val } from "@/lib/data/labeltraxx";
+import { getAP, getAR } from "@/lib/data/accounting";
 import { FLEX_FINISHERS, FLEX_PRESSES, LABEL_FINISHERS, LABEL_PRESSES } from "@/lib/config";
-import { addDays, daysBetween, fmt, isoDate, money, pct, todayDenver } from "@/lib/util";
+import { addDays, fmt, isoDate, money, pct, todayDenver } from "@/lib/util";
 
 type Metric = { label: string; value: string; status?: "good" | "warn" | "bad"; note?: string };
 type Dept = { name: string; owner: string; href: string; metrics: Metric[] };
@@ -33,7 +33,7 @@ export default async function Scorecards() {
   const today = todayDenver();
   const [orders, prod, q, maint, hp, urgent, tc, ar, ap] = await Promise.all([
     safe(() => getOrders({ shipped: true })), safe(() => getProduction(28)), safe(() => getQuality(30)), safe(getMaintenance),
-    safe(getPressIssues), safe(getUrgent), safe(getTimecards), safe(() => getDataset("ar")), safe(() => getDataset("ap")),
+    safe(getPressIssues), safe(getUrgent), safe(getTimecards), safe(getAR), safe(getAP),
   ]);
   const na = (e?: string): Metric => ({ label: "Data", value: "unavailable", status: "warn", note: e });
 
@@ -53,14 +53,8 @@ export default async function Scorecards() {
   const pmOver = maint.data ? maint.data.tasks.filter((t) => t.overdue).length : 0;
   const pmPct = maint.data && maint.data.tasks.length ? 1 - pmOver / maint.data.tasks.length : 1;
 
-  const ledger = (ds: typeof ar.data) => {
-    if (!ds) return null;
-    const bI = col(ds.headers, /^Balance(Due)?$/i, /Balance/i, /Amount/i), dI = col(ds.headers, /DueDate/i, /Due/i);
-    let total = 0, late = 0;
-    ds.rows.forEach((r) => { const b = nval(r, bI); total += b; const d = isoDate(val(r, dI)); if (d && daysBetween(d, today) > 60) late += b; });
-    return { total, late, at: ds.importedAt.slice(0, 10) };
-  };
-  const arL = ledger(ar.data), apL = ledger(ap.data);
+  const arL = ar.data ? { total: ar.data.total, late: ar.data.over60 } : null;
+  const apL = ap.data ? { total: ap.data.totals.open, late: ap.data.totals.late, d7: ap.data.totals.d7 } : null;
 
   const depts: Dept[] = [
     { name: "Operations", owner: OWNERS.ops, href: "/orders", metrics: o ? [
@@ -97,10 +91,11 @@ export default async function Scorecards() {
       { label: "PM current", value: pct(pmPct, 0), status: S(pmPct < 0.6, pmPct < 0.85) },
       { label: "Parts on order", value: String(maint.data.openParts.length) },
     ] : [na(maint.error)] },
-    { name: "Accounting", owner: OWNERS.accounting, href: "/accounting/ar", metrics: [
-      { label: "AR open", value: arL ? money(arL.total) : "no import", note: arL ? `as of ${arL.at}` : undefined },
+    { name: "Accounting", owner: OWNERS.accounting, href: "/accounting", metrics: [
+      { label: "AR open", value: arL ? money(arL.total) : "—" },
       { label: "AR over 60 days", value: arL ? money(arL.late) : "—", status: arL ? S(arL.late > arL.total * 0.2, arL.late > 0) : undefined },
-      { label: "AP open", value: apL ? money(apL.total) : "no import", note: apL ? `as of ${apL.at}` : undefined },
+      { label: "AP open", value: apL ? money(apL.total) : "—" },
+      { label: "AP past due", value: apL ? money(apL.late) : "—", status: apL ? S(apL.late > 0) : undefined, note: apL ? `${money(apL.d7)} due next 7 days` : undefined },
     ] },
   ];
 

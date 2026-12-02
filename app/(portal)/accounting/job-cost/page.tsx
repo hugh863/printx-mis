@@ -1,62 +1,53 @@
-import Link from "next/link";
-import { Card, ErrorCard, Kpi, PageHeader } from "@/components/ui";
+import { Card, ErrorCard, Kpi, PageHeader, RangePicker, daysParam } from "@/components/ui";
 import { RankBars } from "@/components/charts";
 import FilterTable from "@/components/FilterTable";
+import RatesEditor from "@/components/acct/RatesEditor";
 import { requireUser } from "@/lib/auth";
 import { safe } from "@/lib/sheets";
-import { col, getDataset, nval, val } from "@/lib/data/labeltraxx";
-import { EmptyImport } from "../ledger";
-import { money, pct } from "@/lib/util";
+import { getJobCost } from "@/lib/data/jobcost";
+import { fmt, money, pct, short } from "@/lib/util";
 
-export default async function JobCost() {
+export default async function JobCost({ searchParams }: { searchParams: Record<string, string> }) {
   await requireUser("jobcost");
-  const { data: ds, error } = await safe(() => getDataset("jobcost"));
-  if (error) return <><PageHeader title="Job Costing" /><ErrorCard what="job cost data" error={error} /></>;
-  if (!ds) return <><PageHeader title="Job Costing" /><EmptyImport what="Job Costing" /></>;
-
-  const h = ds.headers;
-  const tI = col(h, /^Ticket(No|Number)?$/i, /Ticket/i, /Job/i);
-  const cI = col(h, /^Customer(Name)?$/i, /Customer/i);
-  const dI = col(h, /Desc/i, /Product/i);
-  const priceI = col(h, /TotalPrice/i, /Price/i, /Revenue/i, /Sales/i, /Invoice/i);
-  const estI = col(h, /Est.*Cost/i, /Estimate/i);
-  const actI = col(h, /Act.*TotalCost/i, /Act.*Cost/i, /^TotalCost$/i, /Cost/i);
-
-  const jobs = ds.rows.map((r) => {
-    const price = nval(r, priceI), est = nval(r, estI), act = nval(r, actI);
-    return { ticket: val(r, tI), customer: val(r, cI) || "—", desc: val(r, dI), price, est, act, margin: price ? (price - act) / price : 0, over: est ? (act - est) / est : 0 };
-  }).filter((j) => j.price || j.act);
-  const rev = jobs.reduce((s, j) => s + j.price, 0), cost = jobs.reduce((s, j) => s + j.act, 0), est = jobs.reduce((s, j) => s + j.est, 0);
-  const losers = jobs.filter((j) => j.price && j.act > j.price);
-  const over = jobs.filter((j) => j.est && j.over > 0.1);
-  const cust = new Map<string, { p: number; c: number }>();
-  jobs.forEach((j) => { const x = cust.get(j.customer) || { p: 0, c: 0 }; x.p += j.price; x.c += j.act; cust.set(j.customer, x); });
-  const custMargin = [...cust.entries()].filter(([, x]) => x.p).map(([name, x]) => ({ name, value: (x.p - x.c) / x.p })).sort((a, b) => a.value - b.value);
-
+  const days = daysParam(searchParams, 90);
+  const { data: j, error } = await safe(() => getJobCost(days));
+  if (!j) return <><PageHeader title="Job Costing" /><ErrorCard what="job cost data" error={error} /></>;
+  const margin = j.revenue ? (j.revenue - j.cost) / j.revenue : 0;
+  const invoiced = j.jobs.filter((x) => x.invoiced);
+  const losers = invoiced.filter((x) => x.margin < 0);
   return (
     <div className="space-y-5">
-      <PageHeader title="Job Costing" subtitle={`Label Traxx export "${ds.file}" · imported ${ds.importedAt.slice(0, 10)}`} right={<Link className="btn" href="/accounting/imports">Import newer export</Link>} />
-      {(priceI < 0 || actI < 0) && <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Couldn’t identify the price and actual-cost columns automatically. Columns found: {h.join(", ")}</div>}
+      <PageHeader title="Job Costing" subtitle={`Shipped jobs, last ${days} days · revenue from AR invoices matched by PO · cost = footage × standard rates${j.hasActuals ? " (Label Traxx actuals where imported)" : ""}`}
+        right={<RangePicker days={days} base="/accounting/job-cost" options={[30, 90, 180, 365]} />} />
+      {j.noInvoices && <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">No AR invoices in the portal yet — run the migration on Imports & Migration so jobs can be matched to revenue.</div>}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        <Kpi label="Jobs" value={jobs.length} />
-        <Kpi label="Revenue" value={money(rev)} />
-        <Kpi label="Job margin" value={pct(rev ? (rev - cost) / rev : 0, 1)} sub={`actual cost ${money(cost)}`} />
-        <Kpi label="Actual vs estimate" value={est ? pct((cost - est) / est, 1) : "—"} tone={est && cost > est * 1.05 ? "bad" : undefined} sub={est ? `estimated ${money(est)}` : "no estimate column"} />
-        <Kpi label="Jobs that lost money" value={losers.length} tone={losers.length ? "bad" : "good"} sub={over.length ? `${over.length} ran >10% over estimate` : ""} />
+        <Kpi label="Jobs shipped" value={fmt(j.jobs.length)} sub={`${j.invoicedCount} matched to invoices`} />
+        <Kpi label="Revenue (matched)" value={money(j.revenue)} />
+        <Kpi label="Estimated cost" value={money(j.cost)} />
+        <Kpi label="Job margin" value={pct(margin, 1)} tone={margin < 0.3 ? "warn" : "good"} />
+        <Kpi label="Jobs below cost" value={losers.length} tone={losers.length ? "bad" : "good"} sub={j.uninvoiced.length ? `${j.uninvoiced.length} shipped jobs not invoiced yet` : ""} />
       </div>
+
       <div className="grid gap-4 xl:grid-cols-2">
-        <Card title="Margin by customer (lowest first)"><RankBars data={custMargin.slice(0, 10)} fmt="pct" /></Card>
-        <Card title="Lowest-margin jobs">
-          <table className="tbl"><thead><tr><th>Ticket</th><th>Customer</th><th className="text-right">Price</th><th className="text-right">Actual cost</th><th className="text-right">Margin</th></tr></thead>
-            <tbody>{[...jobs].sort((a, b) => a.margin - b.margin).slice(0, 10).map((j) => (
-              <tr key={j.ticket}><td className="font-mono text-xs">{j.ticket}</td><td className="text-xs">{j.customer}</td><td className="text-right">{money(j.price)}</td><td className="text-right">{money(j.act)}</td>
-                <td className={`text-right ${j.margin < 0 ? "font-semibold text-red-600" : ""}`}>{pct(j.margin, 1)}</td></tr>
-            ))}</tbody></table>
+        <Card title="Margin by customer"><RankBars data={j.byCompany.slice(0, 10).map((c) => ({ name: c.name, value: c.margin }))} fmt="pct" /></Card>
+        <Card title="By product">
+          <table className="tbl"><thead><tr><th>Product</th><th className="text-right">Revenue</th><th className="text-right">$ / ft</th><th className="text-right">Margin</th></tr></thead>
+            <tbody>{j.byProduct.map((p) => <tr key={p.name}><td>{p.name}</td><td className="text-right">{money(p.revenue)}</td><td className="text-right">${p.revPerFt.toFixed(2)}</td><td className="text-right">{pct(p.margin, 1)}</td></tr>)}</tbody></table>
         </Card>
       </div>
-      <Card title="All jobs">
-        <FilterTable columns={["Ticket", "Customer", "Description", "Price", "Est. cost", "Actual cost", "Margin", "vs estimate"]} numeric={[3, 4, 5, 6, 7]}
-          rows={jobs.map((j) => [j.ticket, j.customer, j.desc, money(j.price, 2), j.est ? money(j.est, 2) : "", money(j.act, 2), pct(j.margin, 1), j.est ? pct(j.over, 1) : ""])} />
+      <Card title="Standard cost rates ($ per foot) — used when there’s no Label Traxx actual"><RatesEditor rates={j.rates} /></Card>
+
+      <Card title="Customers">
+        <table className="tbl"><thead><tr><th>Customer</th><th className="text-right">Jobs</th><th className="text-right">Footage</th><th className="text-right">Revenue</th><th className="text-right">Est. cost</th><th className="text-right">Margin</th><th className="text-right">$ / ft</th></tr></thead>
+          <tbody>{j.byCompany.map((c) => <tr key={c.name}><td className="font-medium">{c.name}</td><td className="text-right">{c.jobs}</td><td className="text-right">{fmt(c.footage)}</td><td className="text-right">{money(c.revenue)}</td><td className="text-right">{money(c.cost)}</td>
+            <td className={`text-right ${c.margin < 0.2 ? "font-semibold text-red-600" : ""}`}>{pct(c.margin, 1)}</td><td className="text-right">${c.revPerFt.toFixed(2)}</td></tr>)}</tbody></table>
+      </Card>
+
+      <Card title="Jobs">
+        <FilterTable columns={["Shipped", "Ticket", "PO", "Customer", "Product", "Footage", "Revenue", "Cost", "Cost source", "Margin"]} numeric={[5, 6, 7, 9]}
+          rows={[...j.jobs].sort((a, b) => (a.invoiced === b.invoiced ? (a.margin || 0) - (b.margin || 0) : a.invoiced ? -1 : 1)).map((x) => [
+            short(x.shipDate), x.ticket, x.po, x.company, x.product, fmt(x.footage), x.invoiced ? money(x.revenue, 2) : "not invoiced", money(x.cost, 2), x.costSource, x.invoiced ? pct(x.margin, 1) : "",
+          ])} />
       </Card>
     </div>
   );

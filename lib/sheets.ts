@@ -65,7 +65,7 @@ export async function appendRow(spreadsheetId: string, tab: string, row: (string
   await sheets().spreadsheets.values.append({
     spreadsheetId,
     range: `'${tab}'!A1`,
-    valueInputOption: "USER_ENTERED",
+    valueInputOption: "RAW",
     insertDataOption: "INSERT_ROWS",
     requestBody: { values: [row] },
   });
@@ -77,10 +77,39 @@ export async function updateRow(spreadsheetId: string, tab: string, rowNumber: n
   await sheets().spreadsheets.values.update({
     spreadsheetId,
     range: `'${tab}'!A${rowNumber}`,
-    valueInputOption: "USER_ENTERED",
+    valueInputOption: "RAW",
     requestBody: { values: [row] },
   });
   invalidate(spreadsheetId);
+}
+
+/** Create a tab with a header row if it doesn't exist yet. */
+export async function ensureTab(spreadsheetId: string, tab: string, headers: string[]) {
+  if (DEMO) return;
+  const api = sheets();
+  const meta = await api.spreadsheets.get({ spreadsheetId, fields: "sheets.properties.title" });
+  if (!meta.data.sheets?.some((s) => s.properties?.title === tab)) {
+    await api.spreadsheets.batchUpdate({ spreadsheetId, requestBody: { requests: [{ addSheet: { properties: { title: tab } } }] } });
+    await api.spreadsheets.values.update({ spreadsheetId, range: `'${tab}'!A1`, valueInputOption: "RAW", requestBody: { values: [headers] } });
+    invalidate(spreadsheetId);
+  }
+}
+
+export async function appendRows(spreadsheetId: string, tab: string, rows: (string | number)[][]) {
+  if (DEMO || !rows.length) return;
+  for (let i = 0; i < rows.length; i += 2000) {
+    await sheets().spreadsheets.values.append({
+      spreadsheetId, range: `'${tab}'!A1`, valueInputOption: "RAW", insertDataOption: "INSERT_ROWS", requestBody: { values: rows.slice(i, i + 2000) },
+    });
+  }
+  invalidate(spreadsheetId);
+}
+
+/** Read every tab title of a spreadsheet. */
+export async function tabTitles(spreadsheetId: string): Promise<string[]> {
+  if (DEMO) return [];
+  const meta = await sheets().spreadsheets.get({ spreadsheetId, fields: "sheets.properties.title" });
+  return (meta.data.sheets || []).map((s) => s.properties?.title || "").filter(Boolean);
 }
 
 /** Replace a whole tab's contents (creates the tab if missing). */
