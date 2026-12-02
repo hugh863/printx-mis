@@ -49,27 +49,33 @@ export async function getQuality(days = 30) {
     };
   };
 
-  const count = <K extends string>(f: (i: QIssue) => K[] | K, w: (i: QIssue) => number = () => 1) => {
+  const count = <K extends string>(f: (i: QIssue) => K[] | K, w: (i: QIssue) => number = () => 1, only?: (i: QIssue) => boolean) => {
     const m = new Map<string, number>();
-    issues.forEach((i) => {
+    issues.filter((i) => !only || only(i)).forEach((i) => {
       const ks = f(i);
       (Array.isArray(ks) ? ks : [ks]).forEach((k) => m.set(k || "Unknown", (m.get(k || "Unknown") || 0) + w(i)));
     });
     return [...m.entries()].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value);
   };
 
-  const trend = new Map<string, { date: string; pieces: number; issues: number }>();
+  type Day = { date: string; pieces: number; issues: number; intPieces: number; extPieces: number; intCost: number; extCost: number };
+  const trend = new Map<string, Day>();
+  const day = (d: string) => trend.get(d) || { date: d, pieces: 0, issues: 0, intPieces: 0, extPieces: 0, intCost: 0, extCost: 0 };
   issues.forEach((i) => {
-    const t = trend.get(i.date) || { date: i.date, pieces: 0, issues: 0 };
+    const t = day(i.date);
     t.pieces += i.badPieces;
     t.issues += 1;
+    if (i.internal) { t.intPieces += i.badPieces; t.intCost += i.cost; } else { t.extPieces += i.badPieces; t.extCost += i.cost; }
     trend.set(i.date, t);
   });
+  comp.forEach((c) => { const t = day(c.date); t.extCost += c.cost; trend.set(c.date, t); });
 
   return {
     from, today, labelsShipped, jobsShipped,
     internal: side(true), external: side(false),
     reasons: count((i) => i.reasons),
+    reasonsInt: count((i) => i.reasons, undefined, (i) => i.internal),
+    reasonsExt: count((i) => i.reasons, undefined, (i) => !i.internal),
     machines: count((i) => i.machine, (i) => i.badPieces),
     products: count((i) => i.product, (i) => i.badPieces),
     trend: [...trend.values()].sort((a, b) => a.date.localeCompare(b.date)),
