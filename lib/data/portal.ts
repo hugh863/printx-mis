@@ -21,7 +21,7 @@ export async function getProductMeta(): Promise<Map<string, ProductMeta>> {
 }
 
 export async function saveProductMeta(m: Omit<ProductMeta, "row">, user: string) {
-  if (!SHEETS.portal) throw new Error("SHEET_PORTAL is not set — create the Print X Portal Data sheet first (see README).");
+  if (!SHEETS.portal) throw new Error("SHEET_PORTAL is not set — create the Print X MIS Data sheet first (see README).");
   const existing = (await getProductMeta()).get(m.key);
   const row = [m.key, m.company, m.notes, m.artLink, m.active, user, new Date().toISOString()];
   if (existing) await updateRow(SHEETS.portal, "Products", existing.row, row);

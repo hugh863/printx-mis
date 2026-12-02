@@ -5,7 +5,7 @@ import { num } from "../util";
 import { audit } from "./portal";
 
 // Label Traxx exports (tab-delimited .txt) are uploaded on the Imports page and stored in the
-// Portal Data sheet, one tab per dataset. When Label Traxx API access is ready, replace
+// MIS Data sheet, one tab per dataset. When Label Traxx API access is ready, replace
 // getDataset() with API calls — the pages only depend on this module.
 export const DATASETS = {
   inventory: { tab: "LT Inventory", label: "Inventory (stock / roll stock)", hint: "Label Traxx stock or inventory report" },
@@ -41,7 +41,7 @@ export function parseExport(text: string): { headers: string[]; rows: string[][]
 }
 
 export async function importDataset(key: DatasetKey, text: string, file: string, user: string) {
-  if (!SHEETS.portal) throw new Error("SHEET_PORTAL is not set — create the Print X Portal Data sheet first (see README).");
+  if (!SHEETS.portal) throw new Error("SHEET_PORTAL is not set — create the Print X MIS Data sheet first (see README).");
   const { headers, rows } = parseExport(text);
   if (!headers.length || !rows.length) throw new Error("The file has no rows.");
   if (rows.length > 20000) throw new Error("File too large (over 20,000 rows).");

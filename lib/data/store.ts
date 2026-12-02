@@ -4,7 +4,7 @@ import { appendRow, clearAndWrite, ensureTab, readRange, updateRow, appendRows }
 import { audit } from "./portal";
 
 /**
- * Tiny table store on top of a Portal Data sheet tab. Row 1 = headers, one record per row,
+ * Tiny table store on top of a MIS Data sheet tab. Row 1 = headers, one record per row,
  * first column is always `id`. Used for portal-owned data (AP, AR, vendors, cash, cost rates).
  */
 export function defineTable<K extends string>(tab: string, fields: readonly K[]) {
@@ -69,7 +69,7 @@ export function defineTable<K extends string>(tab: string, fields: readonly K[])
 }
 
 function need() {
-  if (!SHEETS.portal) throw new Error("SHEET_PORTAL is not set — create the Print X Portal Data sheet first (see README).");
+  if (!SHEETS.portal) throw new Error("SHEET_PORTAL is not set — create the Print X MIS Data sheet first (see README).");
   if (DEMO) return;
 }
 let n = 0;

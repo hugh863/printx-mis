@@ -79,7 +79,7 @@ export default async function CompanyPage({ params, searchParams }: { params: { 
       )}
 
       {tab === "products" && (
-        <Card title="Product catalog" right={!SHEETS.portal && <span className="text-xs text-amber-700">Notes need the Portal Data sheet (see README)</span>}>
+        <Card title="Product catalog" right={!SHEETS.portal && <span className="text-xs text-amber-700">Notes need the MIS Data sheet (see README)</span>}>
           <ProductsTable products={products} company={company} canEdit={canEditOrders(user.role) && !!SHEETS.portal} />
         </Card>
       )}

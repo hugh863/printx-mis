@@ -4,7 +4,7 @@ import { daysBetween, isoDate, num, todayDenver, addDays } from "../util";
 import { getAccounts } from "./orders";
 
 /* ------------------------------------------------------------------ tables */
-// All live in the Print X Portal Data sheet. The portal is the system of record.
+// All live in the Print X MIS Data sheet. The portal is the system of record.
 export const PAY_METHODS = ["CC - AMEX", "ACH - Chase", "Auto Pay - Chase", "Auto Pay - AMEX", "Check", "Other"] as const;
 export const AP_CATEGORIES = ["Materials", "Ink & Service", "Equipment & Leases", "Payroll & Staffing", "Rent & Utilities", "Insurance & Benefits", "Tooling & Parts", "Freight", "Loans", "Other"] as const;
 

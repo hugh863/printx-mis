@@ -18,7 +18,7 @@ export default function Sidebar({ role, name, external, demo, allowed }: { role:
     <nav className="flex h-full flex-col">
       <div className="px-5 py-5">
         <div className="text-xl font-bold tracking-tight text-white">Print X</div>
-        <div className="text-xs text-brand-100/70">Company Portal</div>
+        <div className="text-xs text-brand-100/70">MIS</div>
       </div>
       <div className="flex-1 overflow-y-auto px-3">
         {groups.map((g) => (
@@ -54,7 +54,7 @@ export default function Sidebar({ role, name, external, demo, allowed }: { role:
   return (
     <>
       <div className="sticky top-0 z-30 flex items-center justify-between bg-brand-900 px-4 py-3 text-white lg:hidden">
-        <span className="font-bold">Print X</span>
+        <span className="font-bold">Print X MIS</span>
         <button onClick={() => setOpen(!open)} className="rounded border border-white/30 px-2 py-1 text-sm">Menu</button>
       </div>
       {open && <div className="fixed inset-0 z-40 bg-brand-900 lg:hidden">{nav}</div>}

@@ -3,7 +3,7 @@ import { SHEETS } from "../config";
 import { appendRow, readRange, readRanges, updateRow } from "../sheets";
 import { audit } from "./portal";
 
-// Portal Data sheet › "Initiatives" tab:
+// MIS Data sheet › "Initiatives" tab:
 // id | title | area | owner | status | priority | start | target | progress | summary | nextSteps | link | updatedBy | updatedAt
 export const INIT_HEADERS = ["id", "title", "area", "owner", "status", "priority", "start", "target", "progress", "summary", "nextSteps", "link", "updatedBy", "updatedAt"];
 export const STATUSES = ["Idea", "Planned", "In progress", "Blocked", "Done", "Dropped"];
@@ -25,7 +25,7 @@ export async function getInitiatives(): Promise<Initiative[]> {
 }
 
 export async function saveInitiative(x: Omit<Initiative, "row" | "updatedBy" | "updatedAt">, user: string) {
-  if (!SHEETS.portal) throw new Error("SHEET_PORTAL is not set — create the Print X Portal Data sheet first (see README).");
+  if (!SHEETS.portal) throw new Error("SHEET_PORTAL is not set — create the Print X MIS Data sheet first (see README).");
   const all = await getInitiatives();
   const existing = x.id ? all.find((i) => i.id === x.id) : undefined;
   const id = x.id || "init-" + Date.now().toString(36);

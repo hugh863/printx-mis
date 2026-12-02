@@ -13,7 +13,7 @@ export default async function Imports() {
   return (
     <div className="space-y-5">
       <PageHeader title="Imports & Migration" subtitle="Bring data into the portal" />
-      {!SHEETS.portal && <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Set SHEET_PORTAL first — portal data is stored in the Print X Portal Data sheet (see README).</div>}
+      {!SHEETS.portal && <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Set SHEET_PORTAL first — portal data is stored in the Print X MIS Data sheet (see README).</div>}
 
       {user.role === "admin" && (
         <Card title="One-time migration from the old finance sheets">
