@@ -17,7 +17,7 @@ export type Job = {
   stage: string; // section header in SCHEDULE, or ship date in SHIPPED
   shipDate: string;
   po: string; desc: string; code: string; company: string; status: string;
-  due: string; eta: string; part: string; size: string; material: string; die: string;
+  poDate: string; due: string; eta: string; part: string; size: string; material: string; die: string;
   qty: number; printQty: number; footage: number; actQty: number; ticket: string;
   opNotes: string; adminNotes: string; product: "Label" | "Stickpack" | "Pouch";
 };
@@ -63,7 +63,7 @@ function parseTab(tab: Job["tab"], rows: string[][], companyOf: (code: string, p
       tab, row: i + 1, stage: tab === "SCHEDULE" ? stage || "Unsorted" : tab === "SHIPPED" ? "Shipped" : "Waiting to Ship",
       shipDate,
       po: a, desc: b, code, company: companyOf(code, a), status: r[COL.status] || "",
-      due: r[COL.due] || "", eta: r[COL.eta] || "", part: (r[COL.part] || "").trim(), size: r[COL.size] || "",
+      poDate: r[COL.poDate] || "", due: r[COL.due] || "", eta: r[COL.eta] || "", part: (r[COL.part] || "").trim(), size: r[COL.size] || "",
       material: r[COL.material] || "", die: r[COL.die] || "", qty: num(r[COL.qty]), printQty: num(r[COL.printQty]),
       footage: num(r[COL.footage]), actQty: num(r[COL.actQty]), ticket: (r[COL.ticket] || "").trim(),
       opNotes: r[COL.opNotes] || "", adminNotes: r[COL.adminNotes] || "",

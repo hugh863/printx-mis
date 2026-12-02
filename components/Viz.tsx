@@ -142,6 +142,7 @@ export function Columns({ labels, layers, height = 220, yFmt = (v: number) => v.
   const max = ([1.2, 1.6, 2, 2.4, 3.2, 4, 6, 8, 10].find((o) => n <= o) || 10) * p;
   const y = (v: number) => m.t + ih - (v / max) * ih;
   const slot = iw / Math.max(1, labels.length), bw = Math.min(42, slot * 0.62);
+  const every = Math.max(1, Math.ceil(labels.length / Math.max(2, Math.floor(iw / 48))));
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="vz-svg">
       {[0, 1, 2, 3, 4].map((k) => (
@@ -164,7 +165,7 @@ export function Columns({ labels, layers, height = 220, yFmt = (v: number) => v.
               return r ? <path key={si} d={`M${x0},${y1 + hgt} V${y1 + r} Q${x0},${y1} ${x0 + r},${y1} H${x1 - r} Q${x1},${y1} ${x1},${y1 + r} V${y1 + hgt} Z`} fill={s.c} />
                 : <rect key={si} x={x0} y={y1} width={bw} height={hgt} fill={s.c} />;
             })}
-            <text x={cx} y={H - 5} textAnchor="middle" className="vz-ax">{lab}</text>
+            {i % every === 0 && <text x={cx} y={H - 5} textAnchor="middle" className="vz-ax">{lab}</text>}
           </g>
         );
       })}
@@ -194,5 +195,66 @@ export function Panel({ title, sub, right, children, className = "" }: { title: 
       </div>
       {children}
     </section>
+  );
+}
+
+/** Side-by-side columns per label (e.g. Ordered vs Shipped) */
+export function GroupedColumns({ labels, series, height = 230, yFmt = (v: number) => v.toLocaleString("en-US") }: {
+  labels: string[]; series: { name: string; color: string; values: number[] }[]; height?: number; yFmt?: (v: number) => string;
+}) {
+  const W = 640, H = height, m = { l: 50, r: 6, t: 8, b: 22 };
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const raw = Math.max(1, ...series.flatMap((s) => s.values)) * 1.08;
+  const p = Math.pow(10, Math.floor(Math.log10(raw))), n = raw / p;
+  const max = ([1.2, 1.6, 2, 2.4, 3.2, 4, 6, 8, 10].find((o) => n <= o) || 10) * p;
+  const y = (v: number) => m.t + ih - (v / max) * ih;
+  const slot = iw / Math.max(1, labels.length);
+  const gw = Math.min(64, slot * 0.74), bw = (gw - (series.length - 1) * 3) / series.length;
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="vz-svg">
+      {[0, 1, 2, 3, 4].map((k) => (
+        <g key={k}><line x1={m.l} x2={m.l + iw} y1={y((max * k) / 4)} y2={y((max * k) / 4)} stroke="#eef0f3" />
+          <text x={m.l - 8} y={y((max * k) / 4) + 4} textAnchor="end" className="vz-ax">{yFmt((max * k) / 4)}</text></g>
+      ))}
+      {labels.map((lab, i) => {
+        const x0 = m.l + slot * i + (slot - gw) / 2;
+        return (
+          <g key={i} className="vz-col">
+            <title>{`${lab}\n${series.map((s) => `${s.name}: ${yFmt(s.values[i] || 0)}`).join("\n")}`}</title>
+            <rect x={m.l + slot * i} y={m.t} width={slot} height={ih} fill="transparent" />
+            {series.map((s, si) => {
+              const v = s.values[i] || 0, top = y(v), h = m.t + ih - top, x = x0 + si * (bw + 3), r = Math.min(4, h, bw / 2);
+              return h > 0 ? <path key={si} d={`M${x},${top + h} V${top + r} Q${x},${top} ${x + r},${top} H${x + bw - r} Q${x + bw},${top} ${x + bw},${top + r} V${top + h} Z`} fill={s.color} /> : null;
+            })}
+            <text x={m.l + slot * i + slot / 2} y={H - 5} textAnchor="middle" className="vz-ax">{lab}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+/** Auto-generated business insights */
+export function Insights({ items }: { items: { tone: "good" | "bad" | "info" | "warn"; text: React.ReactNode }[] }) {
+  const icon = { good: "▲", bad: "▼", info: "●", warn: "!" };
+  return (
+    <ul className="vz-ins">
+      {items.map((it, i) => (
+        <li key={i} className={it.tone}><span className="ic">{icon[it.tone]}</span><span>{it.text}</span></li>
+      ))}
+    </ul>
+  );
+}
+
+/** Small stat with delta vs prior period */
+export function DeltaStat({ label, value, now, prev, goodUp = true, fmtDelta }: { label: string; value: string; now: number; prev: number | null; goodUp?: boolean; fmtDelta: (d: number) => string }) {
+  const d = prev === null ? null : now - prev;
+  const good = d === null || Math.abs(d) < 1e-9 ? null : (d > 0) === goodUp;
+  return (
+    <div className="vz-dstat">
+      <div className="k">{label}</div>
+      <div className="v">{value}</div>
+      {d !== null && <div className={`d ${good === null ? "" : good ? "good" : "bad"}`}>{d > 0 ? "▲" : d < 0 ? "▼" : "—"} {fmtDelta(Math.abs(d))} vs prior</div>}
+    </div>
   );
 }

@@ -31,7 +31,7 @@ function scheduleRows(kind: "SCHEDULE" | "WAITING" | "SHIPPED") {
     const stick = /Stick/.test(prod), pouch = /Pouch/.test(prod);
     return [`${code === "IPB" ? "IPB" : "PRX"}-26${String(due.getUTCMonth() + 1).padStart(2, "0")}${String(due.getUTCDate()).padStart(2, "0")}-${1 + Math.floor(rnd() * 3)}`,
       `${code} ${prod} // [${pick(["2.625 X 7.00", "3.00 X 11.00", "2.75 X 7.50"])}] [REV 0${1 + Math.floor(rnd() * 5)}]`,
-      pick(["APPROVED", "APPROVED - REPRINT", "APPROVED 11/24"]), "", us(due), shipped ? "" : us(fwd(Math.floor(rnd() * 20) - 3)), part,
+      pick(["APPROVED", "APPROVED - REPRINT", "APPROVED 11/24"]), us(new Date(due.getTime() - (12 + Math.floor(rnd() * 14)) * 864e5)), us(due), shipped ? "" : us(fwd(Math.floor(rnd() * 20) - 3)), part,
       pick(["2.625 X 7.00", "3.00 X 11.00", "2.75 X 7.50"]), pick(["White / Matte", "Metallic / Matte", "White FILM"]),
       n0(qty), n0(qty * 1.08), n0(qty / 8), "", stick ? "Stick" : pouch ? "Pouch" : String(2000 + Math.floor(rnd() * 180)),
       '13"', n0(ft), shipped ? n0(qty * (0.98 + rnd() * 0.06)) : "", String(ticket++), "", ""];
@@ -53,7 +53,7 @@ function scheduleRows(kind: "SCHEDULE" | "WAITING" | "SHIPPED") {
       if (!weekday(day)) continue;
       rows.push([us(day)]);
       const n = 2 + Math.floor(rnd() * 6);
-      for (let i = 0; i < n; i++) rows.push(job(back(d + 2), true));
+      for (let i = 0; i < n; i++) rows.push(job(back(d + (rnd() < 0.82 ? -Math.floor(rnd() * 6) : 1 + Math.floor(rnd() * 4))), true));
     }
   }
   return rows;
