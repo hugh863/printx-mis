@@ -240,6 +240,7 @@ td.r,th.r{text-align:right}
 .sp-print-only{display:none}
 @media print{body.sp-printing>*:not(#sp-print){display:none!important} body.sp-printing #sp-print{display:block!important} body.sp-printing{background:#fff}}
 </style>
+<style>/* MIS: issues and cases are entered on the Machine Schedule portal */ #logIssueBtn{display:none!important}</style>
 </head>
 <body>
 <div class="wrap">
@@ -556,7 +557,7 @@ function viewMachine(x){
   frag.append(h("div",{class:"dhead"}, ring(x.score,84),
     h("div",null, h("h1",{style:"margin:0;font-size:22px"+(x.isDown?";color:var(--bad)":""),text:mlabel(x.m)}), x.isDown?h("span",{class:"chip bad",text:"MACHINE DOWN"}):h("span",{class:"chip "+st.k,text:st.label})),
     h("div",{class:"comp",style:"flex:1;min-width:220px;max-width:360px;margin:0"}, compRow("PM",x.pm), x.availOnly?compRow("Available",x.uptime):compRow("Run vs Uptime",x.rt), compRow("Repairs",x.repair)),
-    h("button",{class:"btn",onclick:()=>openIssue(x.m),text:"+ Log issue for "+x.m})));
+    null)); // MIS: issues are logged from the Machine Schedule portal
   const left=h("section",{class:"card",id:"pm-checklist"}, h("h2",{text:"Preventive maintenance"}));
   if (!x.tasks.length) left.append(h("div",{class:"empty",text: S.canEdit?"No PM tasks yet — add them in PM setup.":"No PM tasks set up for this machine yet."}));
   const cats={};
@@ -1776,6 +1777,7 @@ function casesOpenBox(e){
         c.status==="Not sent"?h("div",{class:"hint",text:"Email was not sent — open the case to retry."}):null),
       h("button",{class:"btn small primary",text:"View case",onclick:()=>casesOpenView(c,e)}));
   }
+  return null; // MIS: cases are opened from the Machine Schedule portal
   const legacy=e.caseFiled?h("div",{class:"hint",text:"Already marked filed"+(e.caseNo?" #"+e.caseNo:"")+" — open a case here to start the emailed thread."}):null;
   return h("div",{class:"cases-openbox",id:"cases-box-"+e.id,style:"margin:6px 0 8px;cursor:pointer",onclick:ev=>{ if(ev.target.closest("button,input")) return; casesOpenCompose(e); }},
     h("div",{style:"flex:1"}, h("b",{text:"Open A Case"}), legacy),
