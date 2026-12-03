@@ -25,7 +25,7 @@ export async function POST(req: Request) {
   if (!authed(req)) return NextResponse.json({ ok: false, error: "Not allowed" }, { status: 403 });
   const b = await req.json().catch(() => null);
   const s = (v: unknown, n: number) => String(v ?? "").trim().slice(0, n);
-  if (!b?.issue?.id || !s(b.to, 500) || !s(b.subject, 300) || !s(b.body, 20000)) return NextResponse.json({ ok: false, error: "Missing To, subject or message" }, { status: 400 });
+  if (!b?.issue || !s(b.to, 500) || !s(b.subject, 300) || !s(b.body, 20000)) return NextResponse.json({ ok: false, error: "Missing To, subject or message" }, { status: 400 });
   const issue = {
     id: s(b.issue.id, 60), machine: s(b.issue.machine, 40), title: s(b.issue.title, 200), kind: s(b.issue.kind, 30), opened: s(b.issue.opened, 20),
     machineDown: !!b.issue.machineDown, downStart: b.issue.downStart || null, notes: s(b.issue.notes, 5000), solution: "", by: s(b.issue.by, 80), serial: "", photos: [],
