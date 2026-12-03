@@ -43,10 +43,10 @@ Orders edits (Status, Due, ETA, Admin notes) write straight to the Production Sc
 
    The Label Traxx tabs are created automatically on the first import.
 4. **Google login:** in the same Cloud project, go to APIs & Services → Credentials → OAuth client (Web).
-   - Authorized redirect URI: `https://mis.printx.net/api/auth/callback/google`
+   - Authorized redirect URI: `https://bi.printx.net/api/auth/callback/google`
    - Consent screen: Internal (printx.net only).
    - Put the ID and secret in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
-5. **Deploy:** push to a new GitHub repo `printx-mis`, import it in Vercel, add the env vars from `.env.example`, then deploy. Add the domain `mis.printx.net` in Vercel and a CNAME `portal → cname.vercel-dns.com` at GoDaddy.
+5. **Deploy:** push to a new GitHub repo `printx-mis`, import it in Vercel, add the env vars from `.env.example`, then deploy. Add the domain `bi.printx.net` in Vercel and a CNAME `bi → cname.vercel-dns.com` at GoDaddy.
 
 ## Local preview
 
