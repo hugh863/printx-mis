@@ -66,3 +66,13 @@ One-time move off the old sheets: share **Current Outstanding AP** and **PRX Cur
 - Data is cached for 2 minutes per server (`CACHE_SECONDS`).
 - Label Traxx: AR, AP, Job Cost and Inventory come from uploaded exports for now. When API access comes through, swap `getDataset()` in `lib/data/labeltraxx.ts` for API calls; the pages don't change. Column names are matched loosely (e.g. CustomerName / Balance / DueDate, TotalPrice / ActTotalCost). If a page can't find a column, it lists the columns it did see.
 - Machine Schedule (schedule.printx.net) and the customer portal (orders.printx.net) stay separate apps and are linked from the sidebar.
+
+## Machine Maintenance (and Dies & Spare Parts)
+
+The full Print X Machine Maintenance app runs inside the MIS, on the same Google Sheet:
+
+- `gas/` holds the app's original Apps Script files (`*.gs`) and its page (`Index.html`). Edit these.
+- `npm run gas` (also run by `npm run build`) bundles them into `lib/gas/sources.ts` and `lib/gas/page.ts`.
+- `lib/gas/runtime.ts` is a small Apps Script runtime (SpreadsheetApp, Session, Utilities, etc.) backed by the Sheets API; `/api/maint/rpc` runs the page's `google.script.run` calls through it.
+- `/maintenance` shows everything except Dies and Spare Parts; `/dies` (Dies & Tooling) shows Dies, Die Orders and Spare Parts.
+- Needs: the MIS service account as **Editor** on "Print X Machine Maintenance"; `MAINT_RELAY_URL` + `MAINT_RELAY_SECRET` (from the old Apps Script project's Script Properties) for vendor Cases email; `RESEND_API_KEY` for part-order emails. Other script properties live in the sheet's "Script Properties" tab.

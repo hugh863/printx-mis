@@ -6,7 +6,7 @@ import { demoRange } from "./demo";
 export type Rows = string[][];
 
 let client: sheets_v4.Sheets | null = null;
-function sheets() {
+export function sheets() {
   if (client) return client;
   const raw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON || "";
   const json = raw.trim().startsWith("{") ? raw : Buffer.from(raw, "base64").toString("utf8");

@@ -4,9 +4,10 @@
   "description": "",
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "node scripts/build-gas.mjs && next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "gas": "node scripts/build-gas.mjs"
   },
   "keywords": [],
   "author": "",

@@ -1,0 +1,152 @@
+<!--
+  Docs add-on for the Print X Machine Maintenance page.
+  Not served on its own: docsPatchIndex() (Docs.gs) copies the two blocks below
+  into the live page — the CSS right after its first <style> tag, the JS just
+  before its final init(); call, inside the page's own script so it can use h(),
+  render(), machines(), slug(), and mlabel().
+  v1: A Documents card on each machine page. Files are fetched with
+  google.script.run.docsList / docsGet and downloaded or opened as a Blob.
+-->
+<style id="docs-css">
+#machine-docs{margin-top:16px}
+#machine-docs .docs-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--line)}
+#machine-docs .docs-row:first-of-type{border-top:0;padding-top:0}
+#machine-docs .docs-meta{flex:1;min-width:200px}
+#machine-docs .docs-meta .t{font-weight:600}
+#machine-docs .docs-actions{display:flex;gap:8px;flex-wrap:wrap}
+</style>
+<script id="docs-js">
+const MD = { byMachine:{}, inflight:{}, urls:[] };
+
+function docsCall(fn, ...args){
+  return new Promise((ok,fail)=>google.script.run.withSuccessHandler(ok).withFailureHandler(fail)[fn](...args));
+}
+function docsMachineOfRoute(){
+  const r=typeof route==="function"?route():(location.hash||"").slice(1);
+  if(typeof machines!=="function") return null;
+  return machines().find(x=>"m-"+slug(x)===r) || null;
+}
+function docsRevoke(){
+  (MD.urls||[]).forEach(u=>{ try{ URL.revokeObjectURL(u); }catch(e){} });
+  MD.urls=[];
+}
+function docsBytesOfBase64(b64){
+  const s=String(b64||"").replace(/\s+/g,"");
+  const bin=atob(s);
+  const out=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++) out[i]=bin.charCodeAt(i);
+  return out;
+}
+function docsBlobOf(rec){
+  return new Blob([docsBytesOfBase64(rec.data)], {type: rec.mimeType || "application/pdf"});
+}
+function docsCardHost(){
+  const main=typeof $==="function"?$("#main"):document.getElementById("main");
+  if(!main) return null;
+  let card=document.getElementById("machine-docs");
+  if(card) return card;
+  card=h("section",{class:"card",id:"machine-docs"});
+  const grid=main.querySelector(".dgrid");
+  if(grid && grid.parentNode) grid.after(card);
+  else main.append(card);
+  return card;
+}
+function docsPaintCard(machine, state){
+  const card=docsCardHost();
+  if(!card) return;
+  const title=h("h2",{text:"Documents"});
+  if(state==="loading"){
+    card.replaceChildren(title, h("div",{class:"faint",text:"Loading documents…"}));
+    return;
+  }
+  if(state && state.error){
+    card.replaceChildren(title, h("div",{class:"empty",text:state.error}));
+    return;
+  }
+  const docs=(state && state.docs) || [];
+  if(!docs.length){
+    card.replaceChildren(title, h("div",{class:"empty",text:"No documents for this machine yet."}));
+    return;
+  }
+  const list=h("div");
+  docs.forEach(doc=>{
+    list.append(h("div",{class:"docs-row"},
+      h("div",{class:"docs-meta"},
+        h("div",{class:"t",text:doc.title || doc.fileName || "Document"}),
+        h("div",{class:"faint",style:"font-size:12px",text:doc.fileName || "PDF"})),
+      h("div",{class:"docs-actions"},
+        h("button",{class:"btn small",text:"View",onclick:()=>docsView(doc)}),
+        h("button",{class:"btn small primary",text:"Download PDF",onclick:()=>docsDownload(doc)}))));
+  });
+  card.replaceChildren(title, list);
+}
+function docsPaint(){
+  const m=docsMachineOfRoute();
+  if(!m){
+    const leftover=document.getElementById("machine-docs");
+    if(leftover) leftover.remove();
+    return;
+  }
+  const cached=MD.byMachine[docsNormKey(m)];
+  if(cached) docsPaintCard(m, cached);
+  else docsPaintCard(m, "loading");
+  docsLoad(m);
+}
+function docsNormKey(m){ return String(m||"").toLowerCase().replace(/[^a-z0-9]+/g,""); }
+function docsLoad(machine){
+  const key=docsNormKey(machine);
+  if(MD.inflight[key]) return MD.inflight[key];
+  MD.inflight[key]=docsCall("docsList", machine).then(res=>{
+    const docs=(res && res.docs) || [];
+    MD.byMachine[key]={docs};
+    const cur=docsMachineOfRoute();
+    if(cur && docsNormKey(cur)===key) docsPaintCard(cur, MD.byMachine[key]);
+    return docs;
+  }).catch(e=>{
+    const err="Couldn't load documents: "+(e&&e.message||e);
+    MD.byMachine[key]={docs:[], error:err};
+    const cur=docsMachineOfRoute();
+    if(cur && docsNormKey(cur)===key) docsPaintCard(cur, MD.byMachine[key]);
+  }).finally(()=>{ delete MD.inflight[key]; });
+  return MD.inflight[key];
+}
+async function docsFetchFile(doc){
+  if(!doc || !doc.id) throw new Error("Missing document.");
+  if(doc.data) return doc;
+  const rec=await docsCall("docsGet", doc.id);
+  if(!rec || !rec.data) throw new Error("Document had no file data.");
+  return rec;
+}
+async function docsDownload(doc){
+  try{
+    const rec=await docsFetchFile(doc);
+    const url=URL.createObjectURL(docsBlobOf(rec));
+    MD.urls.push(url);
+    const a=document.createElement("a");
+    a.href=url;
+    a.download=rec.fileName || doc.fileName || "document.pdf";
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(()=>{ try{ URL.revokeObjectURL(url); }catch(e){} }, 60000);
+  }catch(e){ alert("Couldn't download: "+(e&&e.message||e)); }
+}
+async function docsView(doc){
+  const tab=window.open("about:blank", "_blank");
+  try{
+    const rec=await docsFetchFile(doc);
+    const url=URL.createObjectURL(docsBlobOf(rec));
+    MD.urls.push(url);
+    if(tab) tab.location=url;
+    else window.open(url, "_blank", "noopener");
+  }catch(e){
+    if(tab) tab.close();
+    alert("Couldn't open: "+(e&&e.message||e));
+  }
+}
+try{
+  const _docsRender=render;
+  render=function(){ const r=_docsRender.apply(this, arguments); try{ docsPaint(); }catch(e){ console.warn("docs:", e); } return r; };
+}catch(e){ console.warn("docs add-on couldn't attach:", e); }
+try{ window.docsPaintForTest=docsPaint; window.docsDownloadForTest=docsDownload; window.docsViewForTest=docsView; }catch(e){}
+</script>

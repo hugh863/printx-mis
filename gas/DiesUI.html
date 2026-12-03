@@ -1,0 +1,759 @@
+<!--
+  Dies add-on for the Print X Machine Maintenance page (separate from Spare Parts).
+  Not served on its own: diesPatchIndex() (Dies.gs) copies the two blocks below into the live page — the CSS
+  right after its first <style> tag, the JS just before its final init(); call, inside the page's own script so
+  it can use h(), modal(), render(), S, machines() and the Spare Parts add-on's QR / Code 128 / beep helpers.
+  Scanning: any USB / Bluetooth scanner in keyboard mode (types the code, then Enter).
+  v3: per-copy codes DIE-<die#>-<n>; Qty = copies currently scanned in (first scan in, next scan out);
+  Manufacturer and Type are dropdowns on each row; no In/Out or manufacturer filter.
+  v3.1: table column headers and cells (including Manufacturer/Type selects) are centered;
+  the per-row Labels button is removed (toolbar Print labels and the scan-card Print label stay).
+  v3.2: In Use / In Stock columns; notes hidden under Die #; data columns packed left with a spacer
+  before Edit; new copy labels follow the print rule; scans offer Move to In Use / Out (retire), no auto-toggle.
+  v3.4: Print labels for many dies makes the copies in one server call (60 dies per call) and opens the label window at the click;
+  “First label for each die with no copy yet” can't double-count; ticking a row no longer scrolls the page to the scan box at the top.
+  v3.3: data columns (checkbox through Life) use about two-thirds of the table width; the spacer before Edit gets the rest.
+-->
+<style id="dies-css">
+.dz-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.dz-tools input[type=search],.dz-tools select{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:6px 9px}
+.dz-tools input[type=search]{flex:1;min-width:200px}
+.dz-table th,.dz-table td,.dz-table th.r,.dz-table td.r{text-align:center}
+.dz-table td{font-size:13px}
+.dz-table tr.hit td{box-shadow:inset 0 2px 0 var(--accent),inset 0 -2px 0 var(--accent)}
+.dz-table .acts{white-space:nowrap;text-align:center}
+.dz-table .acts .btn{margin:0 2px}
+.dz-table .ck{width:26px}
+.dz-table select.dz-mfr,.dz-table select.dz-type{border:1px solid var(--line);background:var(--bg);border-radius:6px;padding:3px 4px;font:12px inherit;max-width:128px;text-align:center;margin-inline:auto;display:block}
+#dz-list .dz-table{width:100%;table-layout:fixed}
+#dz-list .dz-table th,#dz-list .dz-table td{padding:6px 8px;white-space:nowrap}
+#dz-list .dz-table .ck{width:2.2%}
+#dz-list .dz-table th:nth-child(2),#dz-list .dz-table td:nth-child(2){width:6.5%}
+#dz-list .dz-table th:nth-child(3),#dz-list .dz-table td:nth-child(3){width:4.5%}
+#dz-list .dz-table th:nth-child(4),#dz-list .dz-table td:nth-child(4){width:7.5%}
+#dz-list .dz-table th:nth-child(9),#dz-list .dz-table td:nth-child(9){width:8%}
+#dz-list .dz-table th:nth-child(12),#dz-list .dz-table td:nth-child(12){width:9%}
+#dz-list .dz-table td.dz-life{white-space:normal}
+#dz-list .dz-table .acts,#dz-list .dz-table thead th:last-child{width:3%}
+#dz-list .dz-table th.dz-gap,#dz-list .dz-table td.dz-gap{width:33%;padding:0;border-top-color:transparent}
+.dz-table select.dz-type[disabled]{opacity:.55}
+.dz-code{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px;white-space:nowrap}
+.dz-scan{margin-bottom:12px;transition:box-shadow .15s}
+.dz-scan.ok{box-shadow:0 0 0 3px var(--good)}
+.dz-scan.bad{box-shadow:0 0 0 3px var(--bad)}
+.dz-scan .dz-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.dz-scan #die-scan{flex:1;min-width:240px;font:600 18px "JetBrains Mono",ui-monospace,monospace;padding:10px 12px;border:2px solid var(--accent);border-radius:10px;background:var(--bg)}
+.dz-scan.rapid #die-scan{border-color:var(--warn)}
+.dz-scan select,.dz-res select{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:7px 9px}
+.dz-scan .opt{display:inline-flex;gap:6px;align-items:center;font-size:13px}
+.dz-res{margin-top:10px;padding:12px;border-radius:10px;background:var(--soft)}
+.dz-res.ok{background:var(--good-bg)}
+.dz-res.bad{background:var(--bad-bg)}
+.dz-res.warn{background:var(--warn-bg)}
+.dz-res .nm{font-size:18px;font-weight:700}
+.dz-res .btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;align-items:center}
+.dz-res .btns .btn{padding:8px 14px}
+.dz-res .msg{font-weight:600;margin-bottom:6px}
+.dz-recent{margin-top:8px;font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 12px}
+.dz-stat{width:140px;text-align:center;text-decoration:none;color:inherit;cursor:pointer}
+.dz-stat .big{font-size:38px;font-weight:700;line-height:1.1;margin-top:14px}
+.dz-table td.dz-life{font-size:12px;white-space:nowrap}
+.dz-copies{margin-top:8px;font-size:13px}
+.dz-copies > div{margin:2px 0}
+.dz-lbl-prev{border:1px dashed var(--line);border-radius:6px;padding:8px;background:#fff;color:#000;display:inline-block}
+</style>
+<script id="dies-js">
+const DZ = {dies:[], copies:[], log:[], lives:[], types:[], mfrTypes:{}, ltShift:-2, loaded:false, err:null, busy:false, q:"", fQty:"", sel:new Set(),
+  scan:{mode:"lookup", machine:"", sound:true, last:null, recent:[], el:null, q:Promise.resolve()}, lt:null};
+const dzHasSP = () => typeof spQrSvg==="function" && typeof spC128Svg==="function";
+const dzKey = v => String(v==null?"":v).replace(/[\u0000-\u001f\u007f]/g,"").trim().toUpperCase();
+const dzClean = v => String(v==null?"":v).replace(/[\u0000-\u001f\u007f]/g,"").trim();
+const dzCodes = d => [d.code].concat(d.altCodes||[]).filter(Boolean);
+const dzNorm = s => String(s||"").toLowerCase().replace(/[^a-z0-9]/g,"");
+const dzEsc = s => String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const dzFmtN = v => v==null||v==="" ? "—" : String(v);
+const dzFt = v => v==null||v==="" ? "—" : Math.round(+v).toLocaleString("en-US")+" ft";
+const dzHrs = v => v==null||v==="" ? "" : (Math.round(+v*10)/10)+" hrs";
+const dzToday = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
+const dzTitle = d => "Die "+d.dieNo;
+const dzActiveCopies = d => (d.copies||[]).filter(c=>c.status!=="Retired");
+const dzFindCopy = code => { const k=dzKey(code); if(!k) return null; return (DZ.copies||[]).find(c=>dzKey(c.code)===k) || DZ.dies.flatMap(d=>d.copies||[]).find(c=>dzKey(c.code)===k) || null; };
+function dzFind(code){ const k=dzKey(code); if(!k) return null; const cp=dzFindCopy(code); if(cp) return DZ.dies.find(d=>d.id===cp.dieId)||null; return DZ.dies.find(d=>dzCodes(d).some(c=>dzKey(c)===k)) || null; }
+const dzIsDieCode = v => /^DIE-/i.test(dzClean(v)) || !!dzFind(v);
+function dzCall(fn, ...args){
+  return new Promise((ok,fail)=>google.script.run.withSuccessHandler(ok).withFailureHandler(fail)[fn](...args));
+}
+const dzStatusLabel = st => st==="In"?"In Stock":st==="Out"?"In Use":st==="Retired"?"Retired":st||"";
+function dzNormDie(d){
+  d.copies=d.copies||[]; d.qty=+d.qty||0;
+  d.inUse=d.inUse!=null?+d.inUse||0:(d.copies||[]).filter(c=>c.status==="Out").length;
+  d.registered=d.registered!=null?d.registered:dzActiveCopies(d).length;
+  if(!d.statusText) d.statusText = (!d.qty && !d.inUse) ? "None in stock" : `${d.qty} in stock · ${d.inUse} in use`;
+  return d;
+}
+function dzApply(d){ if(d && d.data) d=d.data; if(!d || !Array.isArray(d.dies)) return;
+  DZ.dies=d.dies.map(dzNormDie); DZ.copies=d.copies||DZ.dies.flatMap(x=>x.copies||[]); DZ.log=d.log||[]; DZ.lives=d.lives||[]; DZ.mfrTypes=d.mfrTypes||{}; DZ.types=d.types||[]; if(d.ltShiftHrs!=null) DZ.ltShift=+d.ltShiftHrs;
+  DZ.loaded=true; DZ.err=null;
+}
+async function dzLoad(rerender=true){
+  try{ dzApply(await dzCall("diesList")); }
+  catch(e){ DZ.err="Couldn't load dies: "+(e.message||e); DZ.loaded=true; }
+  if(rerender){ if(route()==="dies") render(); else dzScanPaint(); }
+}
+function dzFlash(msg){ S.flash=msg; render(); setTimeout(()=>{ if(S.flash===msg){ S.flash=null; render(); } },8000); }
+function dzBeep(ok){ if(!DZ.scan.sound || typeof spBeep!=="function") return; const s=SP.scan.sound; SP.scan.sound=true; try{ spBeep(ok); }finally{ SP.scan.sound=s; } }
+function dzMachines(){
+  const from=typeof machines==="function"?machines().map(mlabel):[];
+  const extra=(DZ.copies||[]).map(c=>c.lastMachine).filter(Boolean);
+  const seen={}, out=[]; [...from,...extra].forEach(m=>{ const k=dzNorm(m); if(m&&!seen[k]){ seen[k]=1; out.push(m); } });
+  return out;
+}
+function dzMachineOpts(cur, blank){ return [h("option",{value:""},blank||"— machine (optional) —"), ...dzMachines().map(m=>h("option",{value:m,selected:dzNorm(m)===dzNorm(cur)},m))]; }
+function dzMinsSince(st){ const m=/^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)/.exec(String(st||"")); if(!m) return null;
+  const now=new Date(); const t=Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+m[5]); const n=Date.UTC(now.getFullYear(),now.getMonth(),now.getDate(),now.getHours(),now.getMinutes());
+  return Math.max(0, Math.round((n-t)/60000)); }
+function dzDur(st){ const n=dzMinsSince(st); if(n==null) return ""; if(n<60) return `${n} min`; if(n<48*60) return `${Math.round(n/6)/10} h`; return `${Math.round(n/1440)} days`; }
+function dzDays(a,b){ const p=s=>{ const m=/^(\d{4})-(\d\d)-(\d\d)/.exec(s||""); return m?Date.UTC(+m[1],+m[2]-1,+m[3])/864e5:null; }; const x=p(a), y=p(b||dzToday()); return x==null||y==null?null:Math.max(0,Math.round(y-x)); }
+function dzChip(d){ return h("span",{class:"chip "+(d.qty?"good":d.inUse?"warn":"info"),text:d.statusText||((!d.qty&&!d.inUse)?"None in stock":`${d.qty} in stock · ${d.inUse} in use`)}); }
+function dzCopyChip(c){ return h("span",{class:"chip "+(c.status==="In"?"good":c.status==="Retired"?"warn":"info"),text:`${c.code} · ${dzStatusLabel(c.status)}`}); }
+function dzSorted(list){ return list.slice().sort((a,b)=>{ const x=parseFloat(a.dieNo), y=parseFloat(b.dieNo);
+  if(isFinite(x)&&isFinite(y)&&x!==y) return x-y; return String(a.dieNo).localeCompare(String(b.dieNo),undefined,{numeric:true}); }); }
+function dzLifeLine(d){
+  const cur=[d.curFt?dzFt(d.curFt):"", d.curHrs?dzHrs(d.curHrs):""].filter(Boolean).join(" · ");
+  const last=d.lives?[d.lastFt!=null?dzFt(d.lastFt):"", d.lastDays!=null?`${d.lastDays} days`:"", d.lastHrs!=null?dzHrs(d.lastHrs):""].filter(Boolean).join(" · "):"";
+  const avg=d.lives?[d.avgFt!=null?dzFt(d.avgFt):"", d.avgDays!=null?`${d.avgDays} days`:"", d.avgHrs!=null?dzHrs(d.avgHrs):""].filter(Boolean).join(" · "):"";
+  return {cur,last,avg};
+}
+
+// ---- scan panel (one persistent element, so the 60-second refresh never eats a half-typed scan) ----
+const DZ_MODES={lookup:"Look up (then choose)", inuse:"Rapid: Move to In Use", out:"Rapid: Out (confirm)"};
+function dzScanPanel(){
+  const sc=DZ.scan;
+  if(sc.el && sc.el.isConnected) return sc.el;
+  {
+    const inp=h("input",{id:"die-scan",type:"text",autocomplete:"off",autocapitalize:"off",spellcheck:"false",placeholder:"Scan a copy label (DIE-2001-1) — or a die code (DIE-2001)"});
+    const mode=h("select",{id:"die-scan-mode",title:"What a scan does"}, ...Object.entries(DZ_MODES).map(([k,v])=>h("option",{value:k},v)));
+    const mach=h("select",{id:"die-scan-mach",title:"Optional — stored as the copy's last machine"});
+    const snd=h("input",{type:"checkbox",checked:sc.sound});
+    inp.addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); const v=inp.value; inp.value=""; dzOnScan(v); } });
+    mode.addEventListener("change",()=>{ sc.mode=mode.value; dzScanPaint(); });
+    mach.addEventListener("change",()=>{ sc.machine=mach.value; });
+    snd.addEventListener("change",()=>{ sc.sound=snd.checked; });
+    sc.el=h("section",{class:"card dz-scan",id:"die-scan-card"},
+      h("div",{style:"display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline"},
+        h("h2",{style:"margin:0",text:"Scan dies"}),
+        h("span",{class:"faint",style:"font-size:12px",id:"die-scan-hint"})),
+      h("div",{class:"dz-bar"}, inp, mode, mach, h("label",{class:"opt",title:"Beep on each scan"}, snd, "Sound")),
+      h("div",{id:"die-scan-res"}), h("div",{class:"dz-recent",id:"die-scan-recent"}));
+  }
+  dzScanPaint();
+  return sc.el;
+}
+function dzScanPaint(){
+  const sc=DZ.scan, el=sc.el; if(!el) return;
+  const mach=el.querySelector("#die-scan-mach");
+  const cur=mach.value||sc.machine;
+  mach.replaceChildren(...dzMachineOpts(cur));
+  sc.machine=mach.value;
+  el.querySelector("#die-scan-mode").value=sc.mode;
+  el.classList.toggle("rapid", sc.mode!=="lookup");
+  el.querySelector("#die-scan-hint").textContent = sc.mode==="lookup"
+    ? "Scan a copy label to choose Move to In Use, Move to In Stock, or Out (retire it). A die code (DIE-2001) looks the die up."
+    : sc.mode==="inuse"
+    ? "Each scan of an In Stock copy moves it to In Use. A new copy code is registered by the print rule, then moved to In Use if it landed in stock. Machine is optional."
+    : "Each scan of a copy opens Out / retire so you can confirm and record its life. Nothing is retired until you confirm.";
+  el.querySelector("#die-scan-res").replaceChildren(dzScanResult());
+  el.querySelector("#die-scan-recent").replaceChildren(...(sc.recent.length?[h("span",{text:"This session:"})]:[]),
+    ...sc.recent.slice(0,12).map(r=>h("span",{class:"dz-code",text:r})));
+}
+function dzScanResult(){
+  const L=DZ.scan.last;
+  if(!L) return h("div",{class:"faint",style:"font-size:13px;margin-top:8px",text:DZ.loaded?"Ready. Click here once if the box isn't highlighted, then scan.":"Loading dies…"});
+  if(L.kind==="error") return h("div",{class:"dz-res bad"}, h("div",{class:"msg",text:L.msg||"Something went wrong."}));
+  if(L.kind==="busy") return h("div",{class:"dz-res"}, h("div",{class:"msg",text:"Working… "+(L.code||"")}));
+  if(L.kind==="unknown"){
+    const pick=h("select",null, h("option",{value:""},"Add this code to an existing die…"), ...dzSorted(DZ.dies).map(d=>h("option",{value:d.id},`Die ${d.dieNo} (${d.code||"no code"})`)));
+    const addBtn=h("button",{class:"btn",text:"Add code to die",onclick:async()=>{
+      if(!pick.value) return;
+      try{ dzApply(await dzCall("diesAddAltCode", pick.value, L.code, S.me||"")); DZ.scan.last={kind:"found",id:pick.value,msg:`Code ${L.code} now scans as this die.`}; dzFeedback(true); dzRefresh(); }
+      catch(e){ DZ.scan.last={kind:"error",msg:"Couldn't add the code: "+(e.message||e)}; dzFeedback(false); dzScanPaint(); }
+    }});
+    return h("div",{class:"dz-res warn"},
+      h("div",{class:"msg",text:`Unknown code ${L.code}`}),
+      h("div",{class:"faint",style:"font-size:13px;margin-bottom:8px",text:"Not a die or a copy. Add a new die with this as its lookup code, or attach it to a die as an extra code."}),
+      h("div",{class:"btns"}, h("button",{class:"btn primary",text:"+ New die with this code",onclick:()=>dzOpenEdit(null,{code:L.code, via:"scan"})}), pick, addBtn));
+  }
+  const d=DZ.dies.find(x=>x.id===L.id); if(!d) return h("div",{class:"dz-res bad"}, h("div",{class:"msg",text:"That die is no longer in the list."}));
+  const facts=[d.size, [d.manufacturer,d.type].filter(Boolean).join(" "), d.around!=null||d.across!=null?`${dzFmtN(d.around)} around × ${dzFmtN(d.across)} across`:"", d.location?`Stored: ${d.location}`:""].filter(Boolean).join(" · ");
+  const life=dzLifeLine(d);
+  const copies=dzActiveCopies(d);
+  const cp=L.copy && ((d.copies||[]).find(c=>c.id===L.copy.id || c.code===L.copy.code) || L.copy);
+  const copyList = copies.length ? h("div",{class:"dz-copies"}, ...copies.map(c=>h("div",null, dzCopyChip(c), c.lastMachine?` · last: ${c.lastMachine}`:"", c.lastScanned?` · ${c.lastScanned}`:""))) : h("div",{class:"faint",style:"font-size:13px;margin-top:8px",text:"No copies yet — add a copy to print a label, or scan a new copy code (DIE-"+d.dieNo+"-1)."});
+  let cls="ok"; if(L.kind==="warn"||L.retired) cls="warn"; if(L.kind==="error") cls="bad";
+  const moveInUse=cp&&cp.status==="In"?h("button",{class:"btn primary",text:"Move to In Use",onclick:()=>dzMoveCopy(d,cp,"inuse")}):null;
+  const moveInStock=cp&&cp.status==="Out"?h("button",{class:"btn",text:"Move to In Stock",onclick:()=>dzMoveCopy(d,cp,"instock")}):null;
+  const outBtn=cp&&cp.status!=="Retired"?h("button",{class:"btn danger",text:"Out",title:"Retire this copy — throw it away and record its life",onclick:()=>dzOpenRetire(d,{copy:cp, hideReplace:true})}):null;
+  return h("div",{class:"dz-res "+cls},
+    L.msg?h("div",{class:"msg",text:L.msg}):null,
+    h("div",{class:"nm",text:dzTitle(d)}),
+    h("div",{class:"muted",style:"font-size:13px;margin-top:2px"}, h("span",{class:"dz-code",text:d.code||"(no code)"}), facts?` · ${facts}`:""),
+    h("div",{style:"margin-top:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"}, dzChip(d), h("span",{class:"muted",style:"font-size:13px",text:`In stock ${d.qty} · In use ${d.inUse}${d.registered?` · ${d.registered} cop${d.registered===1?"y":"ies"} registered`:""}`})),
+    copyList,
+    (life.cur||life.last||life.avg)?h("div",{class:"faint",style:"font-size:12px;margin-top:6px",text:[life.cur?`Current life: ${life.cur}`:"", life.last?`Last life: ${life.last}`:"", life.avg?`Avg life (${d.lives}): ${life.avg}`:""].filter(Boolean).join("  ·  ")}):null,
+    h("div",{class:"btns"},
+      moveInUse, moveInStock, outBtn,
+      h("button",{class:"btn"+(moveInUse?"":" primary"),text:"Add a new copy",onclick:()=>dzAddCopy(d,1)}),
+      h("button",{class:"btn",text:"Edit",onclick:()=>dzOpenEdit(d)}),
+      h("button",{class:"btn",text:"Print labels",onclick:()=>dzOpenLabels([d])}),
+      copies.length?h("button",{class:"btn",text:"Retire / replace copy…",onclick:()=>dzOpenRetire(d)}):null,
+      h("button",{class:"btn",text:"Add usage…",onclick:()=>dzOpenUsage(d)})));
+}
+function dzFeedback(ok){ const el=DZ.scan.el; if(el){ el.classList.remove("ok","bad"); el.classList.add(ok?"ok":"bad"); setTimeout(()=>el.classList.remove("ok","bad"),700); } dzBeep(ok); }
+function dzFocus(){ const i=DZ.scan.el&&DZ.scan.el.querySelector("#die-scan"); if(i && i.isConnected && !document.querySelector(".scrim")){ const x=window.scrollX, y=window.scrollY; try{ i.focus({preventScroll:true}); }catch(e){ i.focus(); } if(window.scrollY!==y||window.scrollX!==x) window.scrollTo(x,y); } }
+function dzFocusIfIdle(){
+  const ae=document.activeElement;
+  if(!ae || ae===document.body || ae.tagName==="BUTTON" || ae.tagName==="A" || (ae.tagName==="INPUT" && ae.type==="checkbox" && !ae.closest(".dz-scan"))) dzFocus();
+}
+function dzRefresh(){ if(route()==="dies" && !document.querySelector(".scrim")) render(); else dzScanPaint(); }
+function dzOnScan(raw){
+  const code=dzClean(raw); if(!code) return;
+  DZ.scan.q=DZ.scan.q.then(()=>dzHandleScan(code)).catch(e=>console.warn("die scan:",e));
+  return DZ.scan.q;
+}
+async function dzHandleScan(code){
+  const sc=DZ.scan;
+  if(!DZ.loaded){ sc.last={kind:"error",msg:DZ.err||"Dies are still loading — scan again in a moment."}; dzFeedback(false); dzScanPaint(); return; }
+  if(!dzFind(code) && !/^DIE-/i.test(code) && typeof spFindCode==="function" && spFindCode(code)){ location.hash="parts"; setTimeout(()=>{ spScanFocus(); spOnScan(code); },60); return; }
+  sc.last={kind:"busy",code}; dzScanPaint();
+  try{
+    const act=sc.mode==="inuse"?"inuse":"lookup";
+    const res=await dzCall("diesScan", code, act, sc.machine||"", {by:S.me||""});
+    if(!res.found){ sc.last={kind:"unknown",code:res.code||code}; dzFeedback(false); dzRefresh(); return; }
+    dzApply(res);
+    const d=res.die; sc.recent.unshift(res.copy?res.copy.code:d.code); sc.recent=sc.recent.filter((c,i,a)=>a.indexOf(c)===i).slice(0,12);
+    if(res.retired){ sc.last={kind:"warn",id:d.id,retired:true,copy:res.copy,msg:res.msg||`Copy ${res.copy&&res.copy.code} was retired.`}; dzFeedback(false); dzRefresh(); return; }
+    if(res.bare){ sc.last={kind:"found",id:d.id,bare:true}; dzFeedback(true); dzRefresh(); return; }
+    const copy=res.copy;
+    let msg=res.msg||"";
+    if(res.registered && !msg) msg=`Registered ${copy&&copy.code||code} as ${dzStatusLabel(copy&&copy.status)}. In stock ${d.qty} · In use ${d.inUse}.`;
+    else if(res.action==="inuse" && !res.unchanged) msg=`Moved ${copy&&copy.code||""} to In Use. In stock ${d.qty} · In use ${d.inUse}.`;
+    else if(res.action==="instock" && !res.unchanged) msg=`Moved ${copy&&copy.code||""} to In Stock. In stock ${d.qty} · In use ${d.inUse}.`;
+    sc.last={kind:res.unchanged?"found":"done",id:d.id,copy:copy,msg:msg||undefined};
+    dzFeedback(!res.retired); dzRefresh();
+    if(sc.mode==="out" && copy && copy.status!=="Retired"){ dzOpenRetire(DZ.dies.find(x=>x.id===d.id)||d, {copy, hideReplace:true}); }
+  }catch(e){ sc.last={kind:"error",msg:"Couldn't scan: "+(e.message||e)}; dzFeedback(false); dzScanPaint(); }
+}
+async function dzMoveCopy(d, cp, target){
+  try{
+    const r=await dzCall("diesScan", cp.code, target, DZ.scan.machine||"", {by:S.me||""});
+    dzApply(r);
+    const die=r.die||DZ.dies.find(x=>x.id===d.id);
+    const copy=r.copy;
+    const msg=r.unchanged?(r.msg||`${cp.code} is already ${target==="inuse"?"In Use":"In Stock"}.`):
+      `Moved ${copy&&copy.code||cp.code} to ${target==="inuse"?"In Use":"In Stock"}. In stock ${die.qty} · In use ${die.inUse}.`;
+    DZ.scan.last={kind:"done",id:d.id,copy:copy||cp,msg}; dzFeedback(!r.unchanged); dzRefresh();
+  }catch(e){ DZ.scan.last={kind:"error",msg:"Couldn't move the copy: "+(e.message||e)}; dzFeedback(false); dzScanPaint(); }
+}
+async function dzAddCopy(d, n){
+  try{
+    const r=await dzCall("diesAddCopy", d.id, {n:n||1, by:S.me||""});
+    dzApply(r);
+    const codes=(r.copies||[]).map(c=>c.code);
+    const die=r.die||DZ.dies.find(x=>x.id===d.id)||d;
+    DZ.scan.last={kind:"found",id:d.id,msg:`Added ${codes.join(", ")}. In stock ${die.qty} · In use ${die.inUse}.`};
+    dzFlash(codes.length===1?`Added ${codes[0]}. Print its label.`:`Added ${codes.length} copies (${codes[0]}–${codes[codes.length-1]}). Print the labels.`);
+    dzRefresh();
+    if(r.copies&&r.copies.length) dzOpenLabels([DZ.dies.find(x=>x.id===d.id)], {newOnly:r.copies});
+  }catch(e){ alert("Couldn't add a copy: "+(e.message||e)); }
+}
+// Fast scans: DIE codes go to the Dies tab, Spare Parts codes to Spare Parts — from any tab or either scan box.
+// Runs in the capture phase on window, i.e. before the Spare Parts add-on's own document-level scan listener.
+(function(){
+  let buf="", t0=0, tl=0;
+  window.addEventListener("keydown",e=>{
+    const ae=document.activeElement, tgt=e.target;
+    if(e.key==="Enter" && tgt && tgt.id==="sp-scan" && dzIsDieCode(tgt.value) && !(typeof spFindCode==="function" && spFindCode(tgt.value))){
+      e.preventDefault(); e.stopImmediatePropagation(); const v=tgt.value; tgt.value="";
+      location.hash="dies"; setTimeout(()=>{ dzFocus(); dzOnScan(v); },60); return;
+    }
+    const editable=ae && (ae.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName));
+    if(editable || document.querySelector(".scrim") || e.ctrlKey || e.metaKey || e.altKey){ buf=""; return; }
+    const now=Date.now();
+    if(e.key==="Enter"){
+      const fast=buf.length>=3 && (tl-t0)/Math.max(1,buf.length-1)<60, code=buf; buf="";
+      if(fast && dzIsDieCode(code)){ e.preventDefault(); e.stopImmediatePropagation();
+        if(route()!=="dies") location.hash="dies";
+        setTimeout(()=>{ dzFocus(); dzOnScan(code); },60); }
+      return;
+    }
+    if(e.key.length!==1) return;
+    if(now-tl>120){ buf=""; t0=now; }
+    buf+=e.key; tl=now;
+  }, true);
+})();
+
+// ---- list / tab ----
+const DZ_QTY={in:"In stock (> 0)", none:"None in stock (0)"};
+function dzFiltered(){
+  const q=DZ.q.trim().toLowerCase();
+  return dzSorted(DZ.dies.filter(d=>
+    (!DZ.fQty || (DZ.fQty==="in"?d.qty>0:d.qty===0)) &&
+    (!q || [d.dieNo,d.size,d.manufacturer,d.type,d.location,d.notes,d.around,d.across,...(d.copies||[]).map(c=>c.code+" "+(c.lastMachine||"")),...dzCodes(d)].join(" ").toLowerCase().includes(q))));
+}
+function dzMfrSelect(d){
+  const map=DZ.mfrTypes||{}, names=Object.keys(map);
+  const mf=h("select",{class:"dz-mfr",title:"Manufacturer — saved when you change it"},
+    h("option",{value:""},"—"),
+    ...names.map(n=>h("option",{value:n,selected:dzNorm(n)===dzNorm(d.manufacturer)},n)),
+    d.manufacturer && !names.some(n=>dzNorm(n)===dzNorm(d.manufacturer)) ? h("option",{value:d.manufacturer,selected:true},`${d.manufacturer} (not in the list)`) : null);
+  const ty=h("select",{class:"dz-type",title:"Type — saved when you change it"});
+  const known=m=>names.find(n=>dzNorm(n)===dzNorm(m));
+  const paint=keep=>{
+    const k=known(mf.value), opts=k?map[k]:[], legacy=keep&&d.type&&!(k&&opts.some(t=>dzNorm(t)===dzNorm(d.type)));
+    ty.replaceChildren(h("option",{value:""}, !mf.value?"—":k&&!opts.length?"—":"— type —"),
+      ...opts.map(t=>h("option",{value:t,selected:keep&&dzNorm(t)===dzNorm(d.type)},t)),
+      legacy?h("option",{value:d.type,selected:true},`${d.type} (not in the list)`):null);
+    ty.disabled = !legacy && (!mf.value || (k && !opts.length));
+  };
+  paint(true);
+  const save=async ev=>{
+    if(ev && ev.target===mf) paint(false); // manufacturer change: rebuild Type (clears an invalid type) before reading it
+    const type=ty.disabled?"":ty.value;
+    try{
+      mf.disabled=true; const tyWas=ty.disabled; ty.disabled=true;
+      dzApply(await dzCall("diesSetMfrType", d.id, mf.value, type, S.me||""));
+      dzRefresh();
+    }catch(e){ alert("Couldn't save manufacturer / type: "+(e.message||e)); mf.disabled=false; ty.disabled=tyWas; paint(true); }
+  };
+  mf.addEventListener("change",save); ty.addEventListener("change",save);
+  return {mf, ty};
+}
+function dzActs(d){
+  return h("td",{class:"acts"},
+    h("button",{class:"btn small",onclick:()=>dzOpenEdit(d),text:"Edit"}));
+}
+function dzTable(list, onSel){
+  if (!list.length) return h("div",{class:"empty",text: DZ.dies.length ? "No dies match." : "No dies yet — click Import new dies from Legend or + Add die."});
+  const tb=h("tbody"), hit=DZ.scan.last && DZ.scan.last.id;
+  list.forEach(d=>{
+    const ck=h("input",{type:"checkbox",checked:DZ.sel.has(d.id),title:"Tick to include this die when you click Print labels (nothing else uses the tick)"});
+    ck.addEventListener("change",()=>{ ck.checked?DZ.sel.add(d.id):DZ.sel.delete(d.id); if(onSel) onSel(); });
+    const life=dzLifeLine(d), {mf, ty}=dzMfrSelect(d);
+    tb.append(h("tr",{class:hit===d.id?"hit":null},
+      h("td",{class:"ck"},ck), h("td",{class:"dz-code",text:d.code||"—"}),
+      h("td",null, h("b",{text:d.dieNo})),
+      h("td",{class:"num",text:d.size||"—"}), h("td",{class:"r num",text:String(d.inUse||0)}), h("td",{class:"r num",text:String(d.qty)}),
+      h("td",{class:"r num",text:dzFmtN(d.around)}), h("td",{class:"r num",text:dzFmtN(d.across)}),
+      h("td",null, mf), h("td",null, ty), h("td",{text:d.location||"—"}),
+      h("td",{class:"dz-life",title:life.last?`Last life: ${life.last}`:""}, life.avg?h("div",{text:`Avg ${life.avg}`}):null, life.cur?h("div",{class:"faint",text:`Now ${life.cur}`}):null, !life.avg&&!life.cur?h("span",{class:"faint",text:"—"}):null),
+      h("td",{class:"dz-gap"}), dzActs(d)));
+  });
+  const all=h("input",{type:"checkbox",title:"Tick / untick every die shown (for Print labels)",checked:list.length && list.every(d=>DZ.sel.has(d.id))});
+  all.addEventListener("change",()=>{ list.forEach(d=>all.checked?DZ.sel.add(d.id):DZ.sel.delete(d.id)); tb.querySelectorAll(".ck input").forEach(c=>c.checked=all.checked); if(onSel) onSel(); });
+  return h("table",{class:"dz-table"},
+    h("thead",null,h("tr",null, h("th",{class:"ck",title:"Tick dies to print labels for just those"},all), h("th",{text:"Code"}), h("th",{text:"Die #"}), h("th",{text:"Size"}),
+      h("th",{class:"r",text:"In Use"}), h("th",{class:"r",text:"In Stock"}), h("th",{class:"r",text:"Around"}), h("th",{class:"r",text:"Across"}),
+      h("th",{text:"Manufacturer"}), h("th",{text:"Type"}), h("th",{text:"Location"}), h("th",{text:"Life"}), h("th",{class:"dz-gap"}), h("th"))), tb);
+}
+function dzStatus(){
+  if (DZ.err) return h("div",{class:"banner err",text:DZ.err});
+  if (!DZ.loaded) return h("div",{class:"empty",text:"Loading dies…"});
+  if (!dzHasSP()) return h("div",{class:"banner err",text:"The Spare Parts add-on isn't on this page, so die labels can't be printed."});
+  return null;
+}
+const dzCopiesIn = () => DZ.dies.reduce((n,d)=>n+(d.qty||0),0);
+const dzCopiesUse = () => DZ.dies.reduce((n,d)=>n+(d.inUse||0),0);
+function dzView(){
+  const frag=document.createDocumentFragment();
+  frag.append(dzScanPanel());
+  const inN=dzCopiesIn(), useN=dzCopiesUse();
+  const q=h("input",{type:"search",id:"dz-q",placeholder:"Search die #, size, code, manufacturer, type, location",value:DZ.q});
+  const fQty=h("select",{id:"dz-fqty"}, h("option",{value:""},"Any quantity"), ...Object.entries(DZ_QTY).map(([k,v])=>h("option",{value:k,selected:k===DZ.fQty},v)));
+  const lblBtn=h("button",{class:"btn small",id:"dz-labels",onclick:()=>{ const s=DZ.dies.filter(d=>DZ.sel.has(d.id)); dzOpenLabels(s.length?dzSorted(s):dzFiltered()); }});
+  const clrBtn=h("button",{class:"btn small",text:"Clear selection",onclick:()=>{ DZ.sel.clear(); draw(); }});
+  const listBox=h("div",{id:"dz-list"});
+  const paintLbl=()=>{ const n=DZ.dies.filter(d=>DZ.sel.has(d.id)).length; lblBtn.textContent=n?`Print labels (${n} selected)`:`Print labels (all ${dzFiltered().length} shown)`; clrBtn.style.display=n?"":"none"; };
+  const draw=()=>{ listBox.replaceChildren(dzTable(dzFiltered(), paintLbl)); paintLbl(); };
+  q.addEventListener("input",()=>{ DZ.q=q.value; draw(); });
+  fQty.addEventListener("change",()=>{ DZ.fQty=fQty.value; draw(); });
+  const imp=h("button",{class:"btn small",id:"dz-import",text:"Import new dies from Legend",title:"Adds label dies from the Production Schedule LEGEND tab that aren't listed yet. Never changes existing dies.",onclick:async ev=>{
+    ev.target.disabled=true; ev.target.textContent="Importing…";
+    try{ const r=await dzCall("diesImportLegend", S.me||""); dzApply(r);
+      dzFlash(r.added.length?`Imported ${r.added.length} new die${r.added.length>1?"s":""} from the Legend: ${r.added.slice(0,12).join(", ")}${r.added.length>12?"…":""}.`:`No new dies — all ${r.total} Legend label dies are already listed.${r.sizeDiffs&&r.sizeDiffs.length?` Size differs from the Legend for: ${r.sizeDiffs.slice(0,8).join(", ")}.`:""}`); }
+    catch(e){ ev.target.disabled=false; ev.target.textContent="Import new dies from Legend"; S.err="Couldn't import from the Legend: "+(e.message||e); render(); } }});
+  const card=h("section",{class:"card",id:"dies"},
+    h("div",{style:"display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px"},
+      h("h2",{style:"margin:0;flex:1",text:"Dies"}),
+      h("span",{class:"muted",style:"font-size:13px",text:`${DZ.dies.length} dies · `}),
+      h("span",{class:"chip "+(inN?"good":"info"),text:`${inN} in stock`}),
+      h("span",{class:"chip "+(useN?"warn":"info"),text:`${useN} in use`}),
+      imp, h("button",{class:"btn small",onclick:dzOpenTypes,text:"Manufacturers & types…"}),
+      h("button",{class:"btn primary small",onclick:()=>dzOpenEdit(null),text:"+ Add die"})),
+    h("div",{class:"dz-tools"}, q, fQty, lblBtn, clrBtn),
+    dzStatus(), listBox,
+    h("div",{class:"legend",text:"Die # and size come from the Production Schedule LEGEND (labels). In Stock is copies on the shelf (status In). In Use is copies currently out on a job (status Out). Printing new copy labels: if In Use is 0, the first new copy goes to In Use and the rest go to In Stock. Scan a copy to Move to In Use, Move to In Stock, or Out (retire / throw away). Around is 1 when the second number in Size is 8 or more (inches); Across comes from the Legend's 6K Across. Set manufacturer and type on each row. The tick boxes only choose which dies Print labels makes labels for; with none ticked, it prints every die shown. Life: Avg = average over retired copies (footage · days in service · run hours); Now = footage / run hours since the last retire."}));
+  draw();
+  frag.append(card);
+  const lc=h("section",{class:"card",id:"die-log",style:"margin-top:12px"}, h("h2",{text:"Recent die activity"}));
+  const ls=DZ.log.slice(0,40);
+  if (!ls.length) lc.append(h("div",{class:"empty",text:"Nothing logged yet."}));
+  else { const tb=h("tbody");
+    const TL={scanin:"Scanned in",scanout:"Scanned out",inuse:"Moved to In Use",instock:"Moved to In Stock",register:"Registered copy",addcopy:"Copy added",add:"Added",edit:"Edited",delete:"Removed",code:"Code added",import:"Imported",retire:"Retired copy",usage:"Usage",migrate:"Upgraded"};
+    ls.forEach(u=>tb.append(h("tr",null, h("td",{class:"num",text:u.time||u.date}),
+      h("td",null, TL[u.action]||u.action, u.via==="scan"?h("span",{class:"chip info",style:"margin-left:6px",text:"scan"}):null),
+      h("td",null, u.dieNo?h("b",{text:"Die "+u.dieNo}):null, u.code?h("span",{class:"dz-code faint",style:"margin-left:6px",text:u.code}):null, u.note?h("div",{class:"faint",style:"font-size:12px",text:u.note}):null),
+      h("td",{text:u.machine||"—"}), h("td",{text:who(u.by)}))));
+    lc.append(h("table",{class:"dz-table"}, h("thead",null,h("tr",null,h("th",{text:"When"}),h("th",{text:"What"}),h("th",{text:"Die"}),h("th",{text:"Machine"}),h("th",{text:"By"}))), tb)); }
+  frag.append(lc);
+  return frag;
+}
+// ---- overview / tab decoration (runs after the page's own render and the Spare Parts add-on's) ----
+function dzDecorate(){
+  const tabs=$("#tabs"), main=$("#main"), r=route(), kept=DZ.keepScroll;
+  DZ.keepScroll=null; DZ.lastRoute=r;
+  dzHookImport();
+  if (tabs && !tabs.querySelector('a[href="#dies"]')){
+    const a=h("a",{href:"#dies",class:r==="dies"?"on":null,text:"Dies"});
+    const parts=tabs.querySelector('a[href="#parts"]'), setup=tabs.querySelector('a[href="#setup"]');
+    if(parts) tabs.insertBefore(a,parts.nextSibling); else if(setup) tabs.insertBefore(a,setup); else tabs.append(a);
+  }
+  if (!main) return;
+  if (r==="dies"){
+    tabs && tabs.querySelectorAll("a.on").forEach(a=>{ if(a.getAttribute("href")!=="#dies") a.classList.remove("on"); });
+    const ae=document.activeElement, hadQ=ae&&ae.id==="dz-q", pos=hadQ?ae.selectionStart:0, hadScan=!ae||ae===document.body||ae.id==="die-scan";
+    // the page's own render() empties #main first, which drops the scroll to the top; put it back where it was before that render
+    const keep=kept||[window.scrollX, window.scrollY], sx=keep[0], sy=keep[1];
+    main.replaceChildren(dzView());
+    if (window.scrollY!==sy || window.scrollX!==sx) window.scrollTo(sx,sy);
+    if (hadQ){ const q=$("#dz-q"); if(q){ try{ q.focus({preventScroll:true}); }catch(e){ q.focus(); } try{ q.setSelectionRange(pos,pos); }catch(e){} } }
+    else if (hadScan) dzFocus();
+    if (window.scrollY!==sy) window.scrollTo(sx,sy);
+    return;
+  }
+  // No "dies on this machine" card: scanned out means out of inventory, not checked out to a press.
+  const ft=$("#fleet-totals");
+  if (!DZ.loaded || !ft || r==="parts" || r==="setup") return;
+  const inN=dzCopiesIn(), useN=dzCopiesUse();
+  const stat=h("a",{class:"donut dz-stat",id:"fleet-dies",href:"#dies"},
+    h("div",{class:"dt",text:"Dies"}),
+    h("div",{class:"big",style:`color:var(--${inN?"good":"muted"})`,text:String(inN)}),
+    h("div",{style:`font-size:12px;font-weight:600;color:var(--${inN?"good":"muted"})`,text:"In stock"}),
+    h("div",{class:"faint",style:"font-size:11px",text:`${useN} in use · ${DZ.dies.length} dies`}));
+  const row=Array.from(ft.children).find(c=>c.tagName==="DIV" && /flex/.test(c.getAttribute("style")||""));
+  if (row) row.append(stat); else ft.append(stat);
+}
+
+// ---- forms ----
+/** Manufacturer + Type selects: Type lists only that manufacturer's types; a manufacturer with none disables Type (stored blank). */
+function dzMfrTypeInputs(curM, curT){
+  const map=DZ.mfrTypes||{}, names=Object.keys(map);
+  const mf=h("select",{class:"dz-mfr"}, h("option",{value:""},"— manufacturer —"), ...names.map(n=>h("option",{value:n,selected:dzNorm(n)===dzNorm(curM)},n)),
+    curM && !names.some(n=>dzNorm(n)===dzNorm(curM)) ? h("option",{value:curM,selected:true},`${curM} (not in the list)`) : null);
+  const ty=h("select",{class:"dz-type"});
+  const known=m=>names.find(n=>dzNorm(n)===dzNorm(m));
+  const paint=keep=>{
+    const k=known(mf.value), opts=k?map[k]:[], legacy=keep&&curT&&!(k&&opts.some(t=>dzNorm(t)===dzNorm(curT)));
+    ty.replaceChildren(h("option",{value:""}, !mf.value?"— pick the manufacturer first —":k&&!opts.length?`— ${k} has no types —`:"— type —"),
+      ...opts.map(t=>h("option",{value:t,selected:keep&&dzNorm(t)===dzNorm(curT)},t)), legacy?h("option",{value:curT,selected:true},`${curT} (not in the list)`):null);
+    ty.disabled = !legacy && (!mf.value || (k && !opts.length));
+    ty.style.display = k && !opts.length && !legacy ? "none" : "";
+  };
+  mf.addEventListener("change",()=>paint(false)); paint(true);
+  return {mf, ty};
+}
+function dzOpenEdit(d, preset={}){
+  if (!DZ.loaded){ dzFlash(DZ.err||"Dies are still loading — try again in a moment."); return; }
+  const v=(k,dflt="")=>d&&d[k]!=null?d[k]:dflt;
+  const dieNo=h("input",{value:v("dieNo"),placeholder:"e.g. 2187"}), size=h("input",{value:v("size"),placeholder:"e.g. 5.75 X 15.00"});
+  const code=h("input",{class:"dz-code",value:d?(d.code||""):(preset.code||""),placeholder:d?"blank = keep":"blank = DIE-<die #>"});
+  const alt=h("input",{class:"dz-code",value:d?(d.altCodes||[]).join(", "):"",placeholder:"Other barcodes on the die, comma-separated (optional)"});
+  const around=h("input",{type:"number",min:0,step:1,value:v("around"),placeholder:"# around"}), across=h("input",{type:"number",min:0,step:1,value:v("across"),placeholder:"# across"});
+  const {mf, ty}=dzMfrTypeInputs(v("manufacturer"), v("type"));
+  const loc=h("input",{value:v("location"),placeholder:"Rack / drawer / slot"});
+  const notes=h("textarea",{rows:2,placeholder:"Anything useful"}); notes.value=v("notes");
+  const codeNote=d&&d.code?h("div",{class:"faint",style:"font-size:12px;margin:-4px 0 8px",text:"The die code (DIE-"+d.dieNo+") looks the die up. Each physical copy has its own code: DIE-"+d.dieNo+"-1, DIE-"+d.dieNo+"-2, …"}):null;
+  const del=d?h("button",{class:"btn danger small",style:"margin-top:4px",text:"Remove this die",onclick:async ev=>{
+    if(!confirm(`Remove die ${d.dieNo} from the list${d.registered?` (${d.registered} cop${d.registered===1?"y":"ies"} registered)`:""}? Its history stays in the Die Log.`)) return;
+    ev.target.disabled=true;
+    try{ dzApply(await dzCall("diesDelete", d.id, S.me||"")); ev.target.closest(".scrim").remove(); if(DZ.scan.last&&DZ.scan.last.id===d.id) DZ.scan.last=null; dzFlash(`Removed die ${d.dieNo}.`); dzFocus(); }
+    catch(e){ ev.target.disabled=false; alert("Couldn't remove: "+(e.message||e)); } }}):null;
+  const life=d?dzLifeLine(d):null;
+  modal(d?`Edit die ${d.dieNo}`:preset.code?`New die for code ${preset.code}`:"Add die", h("div",null,
+    h("div",{class:"two"}, field("Die #",dieNo), field("Size",size)),
+    h("div",{class:"two"}, field("Lookup code (DIE-<die #>)",code), field("Other codes",alt)), codeNote,
+    d?h("div",{class:"faint",style:"font-size:12px;margin:-4px 0 8px",text:`In stock is ${d.qty} · In use is ${d.inUse||0}. These change when you print labels or move / retire a copy, not here.`}):h("div",{class:"faint",style:"font-size:12px;margin:-4px 0 8px",text:"In stock and In use start at 0. Print copy labels: if In Use is 0, the first new copy goes to In Use and the rest to In Stock."}),
+    h("div",{class:"two"}, field("# Around",around), field("# Across",across)),
+    h("div",{class:"two"}, field("Manufacturer",mf), field("Type",ty)),
+    field("Storage location",loc), field("Notes",notes),
+    d?h("div",{class:"faint",style:"font-size:12px;margin-bottom:8px",text:`Life: ${[life.cur?`current ${life.cur}`:"no usage yet this life", life.last?`last ${life.last}`:"", life.avg?`avg of ${d.lives}: ${life.avg}`:"no retired copies yet"].filter(Boolean).join(" · ")}.` }):null,
+    d?h("div",{style:"display:flex;gap:6px;margin-bottom:6px"}, h("button",{class:"btn small",text:"Retire / replace copy…",onclick:ev=>{ ev.target.closest(".scrim").remove(); dzOpenRetire(d); }}), h("button",{class:"btn small",text:"Add usage…",onclick:ev=>{ ev.target.closest(".scrim").remove(); dzOpenUsage(d); }})):null,
+    del), async()=>{
+    if(!dieNo.value.trim()){ dzBad(dieNo); return false; }
+    for(const n of [around,across]) if(n.value!=="" && !(+n.value>=0)){ dzBad(n); return false; }
+    const r=await dzCall("diesSave", {id:d?d.id:"", dieNo:dieNo.value.trim(), size:size.value.trim(), code:dzClean(code.value), altCodes:alt.value,
+      around:around.value===""?null:+around.value, across:across.value===""?null:+across.value, manufacturer:mf.value, type:ty.disabled?"":ty.value,
+      location:loc.value.trim(), notes:notes.value.trim(), via:preset.via||"manual"}, S.me||"");
+    dzApply(r);
+    const saved=d?DZ.dies.find(x=>x.id===d.id):DZ.dies.find(x=>dzKey(x.dieNo)===dzKey(dieNo.value));
+    if(preset.code && saved) DZ.scan.last={kind:"found",id:saved.id,msg:`Added — ${preset.code} now looks up die ${saved.dieNo}.`};
+    dzFlash(d?`Saved die ${dieNo.value.trim()}.`:`Added die ${dieNo.value.trim()}${saved?` (${saved.code})`:""}.`);
+    setTimeout(dzFocus,0);
+  }, d?"Save":"Add die");
+}
+function dzOpenTypes(){
+  const map=DZ.mfrTypes||{}, ta=h("textarea",{rows:6,placeholder:"One manufacturer per line, then : and its types, e.g.\nKocher & Beck: Universal, 3L\nSinkotech:"});
+  ta.value=Object.keys(map).map(k=>`${k}: ${map[k].join(", ")}`.trim()).join("\n");
+  modal("Manufacturers & types", h("div",null, h("div",{class:"faint",style:"font-size:12px;margin-bottom:6px",text:"Both are dropdowns on each die row. A manufacturer with no types after the colon (like Sinkotech) has no Type — its Type box is turned off and left blank."}), field("Manufacturer: types",ta)), async()=>{
+    const out={}; ta.value.split(/\n+/).forEach(l=>{ const i=l.indexOf(":"), k=(i<0?l:l.slice(0,i)).trim(); if(k) out[k]=i<0?[]:l.slice(i+1).split(",").map(s=>s.trim()).filter(Boolean); });
+    dzApply(await dzCall("diesSaveMfrTypes", out)); dzFlash("Manufacturers & types saved.");
+  }, "Save");
+}
+/** Retire / replace one copy: records its life (dates, days, footage, run hours). opts.copy preselects a copy; opts.hideReplace hides the replacement checkbox (Out from the scan card). */
+function dzOpenRetire(d, opts={}){
+  const today=dzToday();
+  const active=dzActiveCopies(d);
+  if(!active.length){ dzFlash("This die has no copy to retire — add or scan one in first."); return; }
+  let oldest=active[0]; active.forEach(c=>{ if((c.inService||"")<(oldest.inService||"")) oldest=c; });
+  const copy=h("select",{class:"dz-ret-copy"}, ...active.map(c=>{
+    const x=c.inService||""; return h("option",{value:c.id,selected:c.id===oldest.id},`${c.code} — ${dzStatusLabel(c.status)}${x?`, in service since ${x} (${dzDays(x)} days)`:", in-service date unknown"}`);
+  }));
+  const ins=h("input",{type:"date",class:"dz-ret-ins",max:today}), ret=h("input",{type:"date",class:"dz-ret-date",value:today,max:today});
+  const ft=h("input",{type:"number",min:0,step:1,class:"dz-ret-ft",placeholder:d.curFt?`blank = ${Math.round(d.curFt).toLocaleString("en-US")} (Label Traxx)`:"optional"});
+  const hrs=h("input",{type:"number",min:0,step:0.1,class:"dz-ret-hrs",placeholder:d.curHrs?`blank = ${Math.round(d.curHrs*10)/10} (Label Traxx)`:"optional"});
+  const rep=h("input",{type:"checkbox",class:"dz-ret-rep",checked:true});
+  const reason=h("select",{class:"dz-ret-reason"}, ...["Worn out","Damaged","Other"].map(x=>h("option",{value:x},x))), note=h("input",{placeholder:"Optional note"});
+  const info=h("div",{class:"faint",style:"font-size:12px;margin:4px 0 8px"});
+  const pick=()=>active.find(c=>c.id===copy.value)||active[0];
+  const paint=()=>{ const c=pick(); ins.value=c&&c.inService||""; upd(); };
+  const upd=()=>{ const days=ins.value?dzDays(ins.value,ret.value):null; const c=pick();
+    const f=ft.value!==""?`${(+ft.value).toLocaleString("en-US")} ft (entered)`:d.curFt?`${Math.round(d.curFt).toLocaleString("en-US")} ft (Label Traxx)`:"footage unknown";
+    const hh=hrs.value!==""?`${+hrs.value} run hrs (entered)`:d.curHrs?`${Math.round(d.curHrs*10)/10} run hrs (Label Traxx)`:"";
+    const drop=c&&c.status==="In"?`In stock ${d.qty} → ${Math.max(0,d.qty-1)}.`:(c&&c.status==="Out"?`In use ${d.inUse||0} → ${Math.max(0,(d.inUse||0)-1)}.`:"This copy is already retired.");
+    const repTxt=opts.hideReplace?"":(rep.checked?" A new copy will be added (print rule: first goes to In Use if none are, otherwise In Stock).":" No replacement copy.");
+    info.textContent=`This life: ${days!=null?`${days} days in service`:"days unknown (no in-service date)"} · ${f}${hh?` · ${hh}`:""}. ${drop}${repTxt}`; };
+  copy.addEventListener("change",paint); [ins,ret,ft,hrs].forEach(x=>x.addEventListener("input",upd)); rep.addEventListener("change",upd);
+  if(opts.copy){ const hit=[...copy.options].find(o=>o.value===opts.copy.id); if(hit) copy.value=opts.copy.id; }
+  if(opts.hideReplace){ rep.checked=false; }
+  modal(opts.hideReplace?`Out / retire ${opts.copy&&opts.copy.code||"a copy"} of die ${d.dieNo}`:`Retire / replace a copy of die ${d.dieNo}`, h("div",null,
+    h("div",{class:"muted",style:"margin-bottom:8px",text:`${d.code} · In stock ${d.qty} · In use ${d.inUse||0}${d.lives?` · ${d.lives} retired before`:""}. Label Traxx footage / hours are counted per die since its last retire, so with several copies they're shared.`}),
+    field("Which copy",copy), h("div",{class:"two"}, field("In service since",ins), field("Retired on",ret)),
+    h("div",{class:"two"}, field("Life footage (optional)",ft), field("Life run hours (optional)",hrs)),
+    h("div",{class:"two"}, field("Reason",reason), field("Note",note)),
+    opts.hideReplace?null:h("label",{style:"display:inline-flex;gap:6px;align-items:center;font-size:13px;margin-bottom:4px"}, rep, "Replace with a new copy (you'll print a new label)"), info), async()=>{
+    if(ins.value && ret.value && ins.value>ret.value){ dzBad(ins); return false; }
+    const r=await dzCall("diesRetireCopy", d.id, {copyId:copy.value, inService:ins.value, retired:ret.value, ft:ft.value, hrs:hrs.value, replaced:opts.hideReplace?false:rep.checked, reason:reason.value, note:note.value.trim(), by:S.me||""});
+    dzApply(r); const l=r.life;
+    dzFlash(`Die ${d.dieNo} ${l.copyCode||("copy "+l.copy)} retired${r.newCopy?" and replaced by "+r.newCopy.code:""}: ${l.days!=null?l.days+" days":"days unknown"}${l.ft!=null?`, ${Math.round(l.ft).toLocaleString("en-US")} ft (${l.ftSrc})`:""}${l.hrs!=null?`, ${Math.round(l.hrs*10)/10} run hrs (${l.hrsSrc})`:""}.`);
+    if(r.newCopy) dzOpenLabels([DZ.dies.find(x=>x.id===d.id)], {newOnly:[r.newCopy]});
+    setTimeout(dzFocus,0);
+  }, "Retire copy");
+  paint();
+}
+function dzOpenUsage(d){
+  const ft=h("input",{type:"number",min:0,step:1,placeholder:"feet"}), hrs=h("input",{type:"number",min:0,step:0.1,placeholder:"run hours"});
+  const dt=h("input",{type:"date",value:dzToday(),max:dzToday()}), m=h("select",null, ...dzMachineOpts("", "— machine (optional) —")), note=h("input",{placeholder:"e.g. ticket # / job"});
+  modal(`Add usage — die ${d.dieNo}`, h("div",null,
+    h("div",{class:"muted",style:"margin-bottom:8px",text:`Adds to the current life (now ${[d.curFt?dzFt(d.curFt):"0 ft", d.curHrs?dzHrs(d.curHrs):""].filter(Boolean).join(", ")}). Use this for runs Label Traxx didn't link to the die. Label Traxx only matches a run when the export names the die — it can no longer guess from which machine a die was on.`}),
+    h("div",{class:"two"}, field("Footage",ft), field("Run hours",hrs)), h("div",{class:"two"}, field("Date",dt), field("Machine",m)), field("Note",note)), async()=>{
+    if(!(+ft.value>0) && !(+hrs.value>0)){ dzBad(ft); return false; }
+    dzApply(await dzCall("diesAddUsage", d.id, {ft:ft.value, hrs:hrs.value, date:dt.value, machine:m.value, note:note.value.trim(), by:S.me||""}));
+    dzFlash(`Usage added to die ${d.dieNo}.`);
+  }, "Add usage");
+}
+
+// ---- Label Traxx hook (best effort): after the page's "Import Label Traxx export", send the same runs to diesApplyUsage ----
+// A run counts toward a die only when the export has a die / tool column (ToolNo, Tool1…, Die, DieNo…).
+// Machine + time matching is no longer used — "scanned out" means out of inventory, not on a press.
+const DZ_DIE_COL=/^(tool|die)[\s_#-]*(no|num|number|id|code)?[\s_#-]*\d*$/i;
+function dzAnnotateLT(text, res){
+  if(!res || !Array.isArray(res.runs) || !res.runs.length) return;
+  const lines=text.replace(/\r/g,"").split("\n").filter(l=>l.trim()); const delim=lines[0].includes("\t")?"\t":",";
+  const split=l=>l.split(delim).map(c=>c.trim().replace(/^"|"$/g,"")), hdr=split(lines[0]);
+  const ix=n=>hdr.findIndex(x=>x.toLowerCase()===n.toLowerCase()), cT=ix("Ticket_No"), cSd=ix("SDate"), cSt=ix("STime"), cId=ix("ID");
+  const dieCols=hdr.map((x,i)=>DZ_DIE_COL.test(x)?i:-1).filter(i=>i>=0);
+  const info={}; for(const l of lines.slice(1)){ const c=split(l); const k=[c[cT],c[cSd],c[cSt]].join("|"); if(!info[k]) info[k]={id:cId>=0?c[cId]:"", die:dieCols.map(i=>c[i]).find(v=>dzClean(v)&&dzClean(v)!=="0")||"", st:c[cSt]}; }
+  const pad=n=>String(n).padStart(2,"0");
+  const runs=res.runs.map(r=>{ const x=info[r.key]||{}; let start="";
+    const mins=typeof parseLTTime==="function"?parseLTTime(x.st):null; if(r.date && mins!=null){ const t=new Date(r.date+"T00:00:00"); t.setMinutes(Math.round(mins+DZ.ltShift*60)); start=`${t.getFullYear()}-${pad(t.getMonth()+1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}`; }
+    return {id:x.id?"TC"+x.id:"LT:"+r.key, machine:typeof mlabel==="function"?mlabel(r.machine):r.machine, start, ft:r.ft||0, hrs:r.hrs||0, ticket:r.ticket||"", die:x.die||""}; });
+  const prev=DZ.lt&&Date.now()-DZ.lt.t<10*60000?DZ.lt.runs:[], ids=new Set(runs.map(r=>r.id));
+  DZ.lt={t:Date.now(), runs:prev.filter(r=>!ids.has(r.id)).concat(runs), dieCols:dieCols.map(i=>hdr[i])};
+}
+function dzHookImport(){
+  try{
+    if(typeof parseLTExport==="function" && !parseLTExport.__dz){ const orig=parseLTExport;
+      parseLTExport=function(text){ const res=orig.apply(this, arguments); try{ dzAnnotateLT(text, res); }catch(e){ console.warn("dies LT annotate:",e); } return res; }; parseLTExport.__dz=true; }
+    if(S.db && S.db.importRuns && !S.db.importRuns.__dz){ const orig=S.db.importRuns;
+      S.db.importRuns=function(){ const p=orig.apply(this, arguments), lt=DZ.lt; DZ.lt=null;
+        Promise.resolve(p).then(()=>{ if(lt && lt.runs.length && DZ.loaded) return dzCall("diesApplyUsage", lt.runs, {by:S.me||""}).then(u=>{ dzApply(u);
+          if(u.applied) setTimeout(()=>dzFlash(`Die usage: ${u.applied} Label Traxx run${u.applied===1?"":"s"} added to dies by die / tool number in the export. Runs without a die number were skipped (the dashboard no longer guesses from which machine a die was on).`),1500); }); })
+          .catch(e=>console.warn("dies usage:",e));
+        return p; }; S.db.importRuns.__dz=true; }
+  }catch(e){ console.warn("dies LT hook:",e); }
+}
+// ---- printable labels (uses the Spare Parts add-on's QR / Code 128 / label CSS helpers) ----
+let dzLblPref={fmt:"t225", kind:"qr"};
+try{ const s=JSON.parse(localStorage.getItem("dz-lbl")||"null"); if(s && s.fmt) dzLblPref=s; }catch(e){}
+function dzLabelInner(d, f, kind, showLoc){
+  const code=d.code||"", name=`<div class="nm">${dzEsc("DIE "+d.dieNo+(d.n?("-"+d.n):""))}</div>`, loc=showLoc&&d.location?d.location:"";
+  if(kind==="c128")
+    return `<div class="lb c128"><div class="nm">${dzEsc("DIE "+d.dieNo+(d.n?"-"+d.n:"")+(d.size?"  ·  "+d.size:""))}</div><div class="bc">${spC128Svg(code,"100%",(f.h*.42).toFixed(3)+"in")}</div><div class="ft"><span class="cd">${dzEsc(code)}</span>${loc?`<span class="lc">${dzEsc(loc)}</span>`:""}</div></div>`;
+  return `<div class="lb qr"><div class="q">${spQrSvg(code,(f.h-.12).toFixed(3)+"in")}</div><div class="tx">${name}${d.size?`<div class="lc">${dzEsc(d.size)}</div>`:""}<div class="cd">${dzEsc(code)}</div>${loc?`<div class="lc">${dzEsc(loc)}</div>`:""}</div></div>`;
+}
+function dzLabelBody(list, f, kind, start, showLoc){
+  const items=list.slice();
+  if(!f.sheet) return {n:items.length, html:items.map(d=>dzLabelInner(d,f,kind,showLoc)).join("")};
+  const pp=f.cols*f.rows, cells=Array(Math.max(0,Math.min(pp,start)-1)).fill(null).concat(items); let html="";
+  for(let i=0;i<cells.length;i+=pp) html+=`<div class="sheet">${cells.slice(i,i+pp).map(d=>d?dzLabelInner(d,f,kind,showLoc):`<div class="lb"></div>`).join("")}</div>`;
+  return {n:items.length, html};
+}
+function dzLabelDoc(list, fmt, kind, start=1, showLoc=true){
+  const f=SP_LBL[fmt]||SP_LBL.t225, b=dzLabelBody(list,f,kind,start,showLoc), T=t=>"<"+t+">";
+  const css=`body{margin:0;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}\n${spLabelRules(f,kind)}\n.lb .nm{-webkit-line-clamp:1;white-space:nowrap}\n${spPageRule(f)}
+.bar{font:13px Arial;padding:10px;background:#f3f3f3;border-bottom:1px solid #ccc;display:flex;gap:12px;align-items:center}
+.bar button{font:600 14px Arial;padding:6px 16px}
+@media print{.bar{display:none}}
+@media screen{${f.sheet?".sheet{outline:1px dashed #bbb;margin:10px auto}":".lb{outline:1px dashed #bbb;margin:8px}"}}`;
+  return T("!DOCTYPE html")+T("html")+T("head")+`<meta charset="utf-8"><title>Die labels (${b.n})</title>`+T("style")+css+T("/style")+T("/head")+T("body")+
+    `<div class="bar"><button onclick="window.print()">Print</button><span>${b.n} label${b.n===1?"":"s"} · ${dzEsc(f.name)} · print at 100% / “Actual size”. Zebra: set the driver's paper size to this label size.</span></div>${b.html}`+T("/body")+T("/html");
+}
+/** Open the label window right away, inside the click (a window opened after a long server call gets pop-up blocked). */
+function dzOpenLabelWindow(){
+  let w=null;
+  try{ w=window.open("","_blank","width=950,height=750"); }catch(e){ w=null; }
+  if(w && w.document){ try{ w.document.open(); w.document.write('<!DOCTYPE html><title>Die labels</title><p style="font:15px Arial;padding:20px">Preparing die labels… keep this window open.</p>'); w.document.close(); }catch(e){} return w; }
+  return null;
+}
+function dzCloseLabelWindow(w){ try{ if(w && !w.closed) w.close(); }catch(e){} }
+function dzPrintLabels(list, fmt, kind, start, showLoc, pre){
+  let w=pre||null;
+  if(w && w.closed) w=null;
+  if(!w){ try{ w=window.open("","_blank","width=950,height=750"); }catch(e){ w=null; } }
+  if(w && w.document){
+    try{ w.document.open(); w.document.write(dzLabelDoc(list,fmt,kind,start,showLoc)); w.document.close(); setTimeout(()=>{ try{ w.focus(); w.print(); }catch(e){} },500); return "window"; }
+    catch(e){ try{ w.close(); }catch(x){} }
+  }
+  const f=SP_LBL[fmt]||SP_LBL.t225, b=dzLabelBody(list,f,kind,start,showLoc);
+  for(const id of ["sp-print","sp-print-css"]){ const o=document.getElementById(id); if(o) o.remove(); }
+  const box=h("div",{id:"sp-print",class:"sp-print-only"}); box.innerHTML=b.html;
+  const st=h("style",{id:"sp-print-css"}); st.textContent=`@media print{${spLabelRules(f,kind)} .lb .nm{-webkit-line-clamp:1;white-space:nowrap}}\n${spPageRule(f)}`;
+  document.head.append(st); document.body.append(box); document.body.classList.add("sp-printing");
+  const done=()=>{ document.body.classList.remove("sp-printing"); box.remove(); st.remove(); window.removeEventListener("afterprint",done); };
+  window.addEventListener("afterprint",done); setTimeout(()=>{ try{ window.print(); }catch(e){} setTimeout(done,2000); },50);
+  return "inline";
+}
+function dzSortItems(items){ return items.slice().sort((a,b)=>{ const x=parseFloat(a.dieNo), y=parseFloat(b.dieNo); return (isNaN(x)||isNaN(y)?String(a.dieNo).localeCompare(String(b.dieNo)):x-y) || (a.n||0)-(b.n||0); }); }
+function dzCopyLabelItems(copies, die){
+  return (copies||[]).map(c=>({code:c.code, dieNo:c.dieNo||(die&&die.dieNo), n:c.n, size:die&&die.size, location:die&&die.location}));
+}
+/** opts.newOnly = already-created copies to print (skips the reprint / N-new picker). */
+function dzOpenLabels(list, opts={}){
+  list=(list||[]).filter(Boolean);
+  if(!list.length){ dzFlash("No dies to print labels for."); return; }
+  if(!dzHasSP()){ dzFlash("The Spare Parts add-on isn't on this page, so die labels can't be printed."); return; }
+  if(opts.newOnly && opts.newOnly.length){
+    const die=list[0], items=dzCopyLabelItems(opts.newOnly, die);
+    const fmt=h("select",{class:"dz-lbl-fmt"}, ...Object.entries(typeof SP_LBL==="object"?SP_LBL:{}).map(([k,f])=>h("option",{value:k,selected:k===(dzLblPref.fmt||"t225")},f.name||k)));
+    if(!fmt.options.length) fmt.append(h("option",{value:"t225",selected:true},"Zebra 2.25 × 1.25"));
+    const kind=h("select",null, h("option",{value:"qr",selected:dzLblPref.kind!=="c128"},"QR code"), h("option",{value:"c128",selected:dzLblPref.kind==="c128"},"Code 128"));
+    const loc=h("input",{type:"checkbox",checked:true}), prev=h("div",{class:"dz-lbl-prev"}), info=h("div",{class:"faint",style:"font-size:12px"});
+    const optsFn=()=>({fmt:fmt.value||"t225", kind:kind.value, loc:loc.checked});
+    const paint=()=>{ const o=optsFn(), f=(typeof SP_LBL==="object"&&SP_LBL[o.fmt])||{name:"Zebra 2.25 × 1.25",w:2.25,h:1.25};
+      try{ const st=document.createElement("style"); st.textContent=(typeof spLabelRules==="function"?spLabelRules(f,o.kind):"")+".lb{transform:scale(1)}";
+        prev.innerHTML=dzLabelInner(items[0],f,o.kind,o.loc); prev.prepend(st); }catch(e){ prev.textContent=String(e.message||e); }
+      info.textContent=`${items.length} new copy label${items.length===1?"":"s"} (${items.map(x=>x.code).join(", ")}). They open in a new window — print at 100% (“Actual size”).`; };
+    [fmt,kind,loc].forEach(x=>x.addEventListener("change",paint));
+    modal(`Print new copy labels — die ${die.dieNo}`, h("div",null, field("Label stock",fmt), field("Code type",kind),
+      h("label",{style:"display:inline-flex;gap:6px;align-items:center;font-size:13px;margin-bottom:8px"}, loc, "Show storage location on label"),
+      h("div",{class:"faint",style:"font-size:12px;margin-bottom:4px",text:"Preview"}), prev, info), async()=>{
+      const o=optsFn(); dzLblPref={fmt:o.fmt, kind:o.kind}; try{ localStorage.setItem("dz-lbl", JSON.stringify(dzLblPref)); }catch(e){}
+      const how=dzPrintLabels(items,o.fmt,o.kind,1,o.loc);
+      dzFlash(how==="window"?`Die labels opened in a new window (${items.length}).`:"Pop-up was blocked, so the labels were sent to print from this page.");
+    }, "Print");
+    paint(); return;
+  }
+  const existing=list.flatMap(d=>dzCopyLabelItems(dzActiveCopies(d), d));
+  const noCopy=list.filter(d=>!dzActiveCopies(d).length);
+  // copies the printer made that were never scanned since (e.g. a Print labels attempt that stopped before printing)
+  const unscanned=list.flatMap(d=>dzCopyLabelItems(dzActiveCopies(d).filter(c=>c.note==="New copy label" && !c.lastMachine && c.firstScanned && c.firstScanned===c.lastScanned), d));
+  const fmt=h("select",{class:"dz-lbl-fmt"}, ...Object.entries(typeof SP_LBL==="object"?SP_LBL:{}).map(([k,f])=>h("option",{value:k,selected:k===(dzLblPref.fmt||"t225")},f.name||k)));
+  if(!fmt.options.length) fmt.append(h("option",{value:"t225",selected:true},"Zebra 2.25 × 1.25"));
+  const kind=h("select",null, h("option",{value:"qr",selected:dzLblPref.kind!=="c128"},"QR code"), h("option",{value:"c128",selected:dzLblPref.kind==="c128"},"Code 128"));
+  const per=h("select",{class:"dz-lbl-per"},
+    h("option",{value:"first",selected:noCopy.length>0},`First label for each die with no copy yet (${noCopy.length} die${noCopy.length===1?"":"s"})`),
+    h("option",{value:"existing",selected:!noCopy.length&&existing.length>0},`Reprint existing copy labels (${existing.length})`),
+    h("option",{value:"new",selected:!noCopy.length&&!existing.length},"Print N new copy labels for each die"));
+  const alsoUn=h("input",{type:"checkbox",checked:unscanned.length>0});
+  const alsoField=h("label",{style:"display:flex;gap:6px;align-items:center;font-size:13px;margin-bottom:8px"}, alsoUn,
+    `Also print labels for copies already made but never scanned (${unscanned.length}${unscanned.length?": "+(unscanned.length<=4?unscanned.map(x=>x.code).join(", "):unscanned.slice(0,3).map(x=>x.code).join(", ")+" …"):""}) — no new copies are added for those`);
+  const nNew=h("input",{type:"number",class:"dz-lbl-n",min:1,max:50,step:1,value:1});
+  const start=h("input",{type:"number",min:1,step:1,value:1}), startField=h("div",null);
+  const loc=h("input",{type:"checkbox",checked:true}), prev=h("div",{class:"dz-lbl-prev"}), info=h("div",{class:"faint",style:"font-size:12px"});
+  const fieldN=field("New copies per die",nNew);
+  const optsFn=()=>({fmt:fmt.value||"t225", kind:kind.value, per:per.value, n:Math.max(1,Math.round(+nNew.value||1)), start:Math.max(1,Math.round(+start.value||1)), loc:loc.checked});
+  const paint=()=>{ const o=optsFn(), f=(typeof SP_LBL==="object"&&SP_LBL[o.fmt])||{name:"Zebra 2.25 × 1.25",w:2.25,h:1.25,sheet:false};
+    fieldN.style.display=o.per==="existing"?"none":"";
+    alsoField.style.display=o.per==="first"&&unscanned.length?"":"none";
+    startField.style.display=f.sheet?"":"none";
+    const n=o.per==="existing"?existing.length:o.per==="first"?noCopy.length*o.n+(alsoUn.checked?unscanned.length:0):list.length*o.n;
+    const sample=o.per==="existing"&&existing[0]?existing[0]:{code:"DIE-"+(list[0].dieNo)+"-1", dieNo:list[0].dieNo, n:1, size:list[0].size, location:list[0].location};
+    try{ const st=document.createElement("style"); st.textContent=(typeof spLabelRules==="function"?spLabelRules(f,o.kind):"")+".lb{transform:scale(1)}";
+      prev.innerHTML=dzLabelInner(sample,f,o.kind,o.loc); prev.prepend(st); }catch(e){ prev.textContent=String(e.message||e); }
+    const sheets=f.sheet?Math.ceil((n+o.start-1)/(f.cols*f.rows)):0;
+    info.textContent=`${n} label${n===1?"":"s"}${f.sheet?` on ${sheets} sheet${sheets===1?"":"s"}`:""}. They open in a new window — print at 100% (“Actual size”).${o.per==="existing"?"":` Makes ${(o.per==="first"?noCopy.length:list.length)*o.n} new cop${(o.per==="first"?noCopy.length:list.length)*o.n===1?"y":"ies"}: a die's first copy counts as In Use if it has none in use, the rest In Stock.`}`; };
+  [fmt,kind,per,nNew,start,loc,alsoUn].forEach(x=>x.addEventListener(x.tagName==="SELECT"||x.type==="checkbox"?"change":"input",paint));
+  modal(`Print die labels — ${list.length} die${list.length===1?"":"s"}`, h("div",null,
+    !existing.length?h("div",{class:"banner",text:"None of these dies has a copy label yet. Choose “Print N new copy labels” to assign copy numbers and print them."}):null,
+    field("Label stock",fmt), field("Code type",kind),
+    field("How many",per), fieldN, alsoField, field("Start in cell # (sheet labels)",start),
+    h("label",{style:"display:inline-flex;gap:6px;align-items:center;font-size:13px;margin-bottom:8px"}, loc, "Show storage location on label"),
+    h("div",{class:"faint",style:"font-size:12px;margin-bottom:4px",text:"Preview"}), prev, info), async()=>{
+    const o=optsFn();
+    dzLblPref={fmt:o.fmt, kind:o.kind}; try{ localStorage.setItem("dz-lbl", JSON.stringify(dzLblPref)); }catch(e){}
+    if(o.per==="existing" && !existing.length){ info.textContent="No existing copy labels to reprint — choose “First label…” or “Print N new copy labels”."; return false; }
+    if(o.per==="first" && !noCopy.length && !(alsoUn.checked && unscanned.length)){ info.textContent="Every die here already has a copy — choose “Reprint existing copy labels” or “Print N new copy labels”."; return false; }
+    const win=dzOpenLabelWindow();   // opened now, inside the click, so it isn't pop-up blocked later
+    let items=existing;
+    if(o.per!=="existing"){
+      const target=o.per==="first"?noCopy:list, made=[], skipped=[], CH=60, base="b"+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+      try{
+        for(let i=0;i<target.length;i+=CH){
+          info.textContent=`Making new copies… ${Math.min(i,target.length)} of ${target.length} dies done. Keep this open.`;
+          const part=target.slice(i,i+CH);
+          const r=await dzCall("diesAddCopiesBulk", part.map(d=>d.id), {n:o.n, by:S.me||"", onlyNew:o.per==="first", reqId:base+"-"+(i/CH)});
+          if(r && r.data) dzApply(r.data);
+          (r.copies||[]).forEach(c=>{ const d=DZ.dies.find(x=>x.id===c.dieId)||part.find(x=>x.id===c.dieId); made.push(...dzCopyLabelItems([c], d)); });
+          skipped.push(...(r.skipped||[]));
+        }
+      }catch(e){
+        dzCloseLabelWindow(win);
+        if(made.length){ dzRefresh(); throw new Error(`${e.message||e}. ${made.length} new cop${made.length===1?"y was":"ies were"} already made (${made[0].code}…) — reopen Print labels and use “First label…” to finish; the box below it prints the ones already made.`); }
+        throw e;
+      }
+      items=o.per==="first"&&alsoUn.checked?unscanned.concat(made):made;
+      if(!items.length){ dzCloseLabelWindow(win); info.textContent=skipped.length?`Nothing new to make: ${skipped.length} die(s) already had a copy.`:"Couldn't create new copy labels."; return false; }
+    }
+    info.textContent=`Opening ${items.length} labels…`;
+    await new Promise(r=>setTimeout(r,0));
+    const how=dzPrintLabels(dzSortItems(items),o.fmt,o.kind,o.start,o.loc,win);
+    dzFlash(how==="window"?`Die labels opened in a new window (${items.length}).`:"Pop-up was blocked, so the labels were sent to print from this page.");
+    if(route()==="dies") dzRefresh();
+  }, "Print");
+  paint();
+}
+// ---- hook into the page ----
+try{
+  const _dzRender=render;
+  let dzQueued=false;
+  render=function(){ if(!DZ.keepScroll){ try{ if(route()==="dies" && DZ.lastRoute==="dies") DZ.keepScroll=[window.scrollX, window.scrollY]; }catch(e){} }
+    const r=_dzRender.apply(this, arguments);
+    if(!dzQueued){ dzQueued=true; Promise.resolve().then(()=>{ dzQueued=false; try{ dzDecorate(); }catch(e){ console.warn("dies:", e); } }); }
+    return r; };
+}catch(e){ console.warn("dies add-on couldn't attach:", e); }
+try{ window.dzLabelDocForTest=function(list,fmt,kind,start,showLoc){ return dzLabelDoc(list,fmt,kind,start,showLoc); }; window.dzLTForTest=t=>{ dzHookImport(); const r=parseLTExport(t); return S.db.importRuns(r.runs,{}); }; }catch(e){}
+document.addEventListener("click",()=>setTimeout(dzFocusIfIdle,0));
+dzLoad();
+setInterval(()=>{ if(!document.hidden && !document.querySelector(".scrim")) dzLoad(); }, 60000);
+document.addEventListener("visibilitychange",()=>{ if(!document.hidden && !document.querySelector(".scrim")) dzLoad(); });
+setInterval(()=>{ if(!document.hidden) dzFocusIfIdle(); }, 1500);
+</script>

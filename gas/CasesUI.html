@@ -1,0 +1,774 @@
+<!--
+  Cases add-on for the Print X Machine Maintenance page (Issue log).
+  Not served on its own: casesPatchIndex() (Cases.gs) copies the two blocks below
+  into the live page — the CSS right after its first <style> tag, the JS just
+  before its final init(); call, inside the page's own script so it can use h(),
+  modal(), render(), S, machines(), mlabel(), and the existing issue form.
+  v1.4: Fleet tiles replace the existing Parts donut and Dies tile in place
+  (overview is only PM, Open Issues, Parts Ordered, Dies To Be Ordered).
+  Parts Ordered sums qty on S.orders with status ordered, plus unmatched
+  issue partOrdered flags as 1. Dies To Be Ordered counts dies with In Use
+  0; the count is fetched on overview load (placeholder "…" until ready).
+-->
+<style id="cases-css">
+.modal.cases-modal{max-width:720px}
+.cases-openbox{display:flex;gap:8px;align-items:flex-start;font-size:13px;padding:10px;border:1px solid var(--accent);border-radius:8px;background:var(--accent-bg);margin:0 0 12px}
+.cases-openbox b{display:block}
+.cases-openbox .hint{font-size:12px;color:var(--muted);font-weight:400;margin-top:2px}
+.cases-inline{margin:-4px 0 12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--soft)}
+.cases-inline .field{margin:0 0 8px}
+.cases-inline textarea{min-height:140px}
+.cases-casebox{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--soft);margin:6px 0 8px}
+.cases-casebox .t{flex:1;min-width:160px}
+.cases-thread{display:grid;gap:10px;max-height:480px;overflow:auto;padding-right:4px;margin:8px 0 12px}
+.cases-msg{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg)}
+.cases-msg.out{border-left:3px solid var(--accent)}
+.cases-msg.in{border-left:3px solid var(--good)}
+.cases-msg .meta{display:flex;gap:8px;flex-wrap:wrap;align-items:baseline;font-size:12px;color:var(--muted);margin-bottom:6px}
+.cases-msg .from{font-weight:600;color:var(--ink)}
+.cases-msg .body{white-space:pre-wrap;font-size:13px;line-height:1.5}
+.cases-msg .atts{margin-top:6px;font-size:12px;color:var(--muted)}
+.cases-warn{background:var(--warn-bg);color:var(--warn);border-radius:8px;padding:8px 10px;font-size:12px;margin:0 0 10px}
+.cases-reply{margin-top:4px}
+.cases-reply textarea{min-height:90px}
+.donut .lg .cases-hit{cursor:pointer;border-radius:6px;padding:2px;flex:1}
+.donut .lg .cases-hit:hover{background:var(--soft)}
+.donut svg .cases-arc{cursor:pointer}
+.cases-pick-modal{max-width:440px}
+.cases-pick{display:grid;gap:6px;margin:8px 0}
+.cases-pick-item{display:block;width:100%;text-align:left;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;cursor:pointer;font:inherit;color:inherit}
+.cases-pick-item:hover{border-color:var(--accent);background:var(--accent-bg)}
+.cases-pick-item b{display:block}
+.ev.cases-issue-flash{outline:2px solid var(--accent);border-radius:8px}
+.sp-stat .dt,.dz-stat .dt{white-space:normal;line-height:1.25;letter-spacing:.03em}
+</style>
+<script id="cases-js">
+const CS = {cases:[], byIssue:{}, setup:null, nextNo:"", loaded:false, err:null, busy:false};
+const casesFrom = () => (CS.setup && CS.setup.from) || "maintenance@printx.net";
+const casesGmTo = () => (CS.setup && CS.setup.gmTo) || "ustech@gm.dk";
+const casesCc = () => (CS.setup && CS.setup.cc && CS.setup.cc.length) ? CS.setup.cc.slice() : ["hugh@printx.net","jorge@printx.net"];
+const casesEsc = s => String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const casesNorm = s => String(s||"").toLowerCase().replace(/[^a-z0-9]/g,"");
+function casesIsGm(m){ return casesNorm(m).indexOf("gm")===0; }
+function casesMachName(m){ return (typeof mlabel==="function") ? mlabel(m) : (String(m||"")); }
+function casesIssueTitle(issue){ return String((issue&&issue.title)||(issue&&issue.kind)||"Issue").trim() || "Issue"; }
+function casesWhoLabel(email){
+  email=email||(typeof S!=="undefined"&&S.me)||"";
+  const n=typeof S!=="undefined"&&S.names&&S.names[email];
+  return n ? n+" ("+email+")" : email;
+}
+function casesSerialOf(machine, issue){
+  if(issue&&issue.serial) return String(issue.serial).trim();
+  try{
+    const serials=(S.config&&(S.config.serials||S.config.machineSerials))||{};
+    const key=String(machine||"");
+    return String(serials[key]||serials[casesMachName(key)]||"");
+  }catch(e){ return ""; }
+}
+function casesLocalDraft(issue){
+  issue=issue||{};
+  const machine=issue.machine||"";
+  const isGm=casesIsGm(machine);
+  return {
+    draftNo: CS.nextNo||"",
+    isGm,
+    to: isGm ? casesGmTo() : "",
+    cc: casesCc(),
+    from: casesFrom(),
+    subject: "",
+    body: ""
+  };
+}
+function casesFor(e){
+  if(!e) return null;
+  const list = CS.byIssue[e.id] || [];
+  return list.find(c=>c.status!=="Closed") || list[0] || null;
+}
+function casesIndex(list){
+  CS.cases = list||[];
+  CS.byIssue = {};
+  for(const c of CS.cases){ (CS.byIssue[c.issueId] ||= []).push(c); }
+}
+function casesCall(fn, ...args){
+  return new Promise((res,rej)=>{ google.script.run.withSuccessHandler(res).withFailureHandler(e=>rej(e instanceof Error?e:new Error(String(e&&e.message||e))))[fn](...args); });
+}
+function casesApply(d){
+  if(!d) return;
+  if(d.data) d=d.data;
+  if(Array.isArray(d.cases)) casesIndex(d.cases);
+  if(d.setup) CS.setup=d.setup;
+  if(d.nextNo) CS.nextNo=d.nextNo;
+  CS.loaded=true; CS.err=null;
+  casesSyncEvents();
+}
+function casesSyncEvents(){
+  for(const e of (S.events||[])){
+    const c=casesFor(e);
+    if(c){ e.caseFiled=true; if(!e.caseNo) e.caseNo=c.caseNo; }
+  }
+}
+async function casesLoad(rerender=true){
+  if(CS.busy) return; CS.busy=true;
+  try{ casesApply(await casesCall("casesList")); }
+  catch(e){ CS.err=/casesList/.test(String(e&&e.message||e)) ? "Cases server code isn't installed yet." : "Couldn't load cases: "+(e.message||e); }
+  finally{ CS.busy=false; }
+  if(rerender && !document.querySelector(".scrim")) render();
+}
+function casesFlash(msg){ S.flash=msg; render(); setTimeout(()=>{ if(S.flash===msg){ S.flash=null; render(); } },8000); }
+function casesPatchEvent(issueId, patch){
+  const e=(S.events||[]).find(x=>x.id===issueId);
+  if(e && patch) Object.assign(e, patch);
+}
+function casesFieldInput(md, label){
+  const f=[...md.querySelectorAll(".field")].find(x=>{ const l=x.querySelector("label"); return l && l.textContent.trim()===label; });
+  return f?f.querySelector("input,select,textarea"):null;
+}
+
+function casesHookLogForm(scrim){
+  const md=scrim.querySelector(".modal"); if(!md || md.__casesHooked) return;
+  const h2=md.querySelector("h2"); if(!h2 || h2.textContent!=="Log issue / repair") return;
+  md.__casesHooked=true;
+  const labels=[...md.querySelectorAll("label")];
+  const filed=labels.find(l=>/Case has been filed/i.test(l.textContent||""));
+  if(filed){
+    filed.style.display="none";
+    filed.setAttribute("data-cases-hidden","filed");
+    const wrap=filed.nextElementSibling;
+    if(wrap && wrap.querySelector('input[placeholder="Case # (optional)"]')) wrap.style.display="none";
+  }
+  const down=labels.find(l=>{ const b=l.querySelector("b"); return b && b.textContent.trim()==="Machine down"; });
+  const cb=h("input",{type:"checkbox",id:"cases-open-cb"});
+  const box=h("label",{class:"cases-openbox",id:"cases-open-box"}, cb, h("b",{text:"Open A Case"}));
+  const from=h("input",{value:casesFrom(), id:"cases-from"});
+  from.readOnly=true;
+  const to=h("input",{placeholder:"Vendor email", id:"cases-to"});
+  const cc=h("input",{id:"cases-cc"});
+  const sub=h("input",{id:"cases-subject"});
+  const body=h("textarea",{rows:10, id:"cases-body"});
+  const compose=h("div",{class:"cases-inline",id:"cases-inline-compose",style:"display:none"},
+    field("From", from), field("To", to), field("CC", cc), field("Subject", sub), field("Body", body));
+  if(down && down.parentNode) down.insertAdjacentElement("afterend", box);
+  else { const bodyEl=md.children[1]||md; bodyEl.insertBefore(box, bodyEl.firstChild); }
+  box.insertAdjacentElement("afterend", compose);
+
+  const machSel=casesFieldInput(md, "Machine");
+  const kindSel=casesFieldInput(md, "Type");
+  const titleIn=casesFieldInput(md, "Title");
+  const notesIn=casesFieldInput(md, "Notes");
+  const solIn=casesFieldInput(md, "Suggested solution");
+  const dateIn=casesFieldInput(md, "Date");
+  const downCb=down?down.querySelector('input[type=checkbox]'):null;
+  const save=[...md.querySelectorAll(".actions button")].find(b=>/log it/i.test(b.textContent||""));
+  const errEl=md.querySelector(".formerr");
+  const dirty={to:false, cc:false, subject:false, body:false};
+  const mark=k=>()=>{ dirty[k]=true; };
+  to.addEventListener("input", mark("to"));
+  cc.addEventListener("input", mark("cc"));
+  sub.addEventListener("input", mark("subject"));
+  body.addEventListener("input", mark("body"));
+
+  const issueFromForm=()=>({
+    machine: machSel?machSel.value:"",
+    kind: kindSel?kindSel.value:"",
+    title: titleIn?titleIn.value:"",
+    notes: notesIn?notesIn.value:"",
+    solution: solIn?solIn.value:"",
+    machineDown: !!(downCb&&downCb.checked),
+    downStart: (downCb&&downCb.checked)?Date.now():null,
+    opened: dateIn&&dateIn.value?dateIn.value:(typeof todayStr==="function"?todayStr():""),
+    by: (typeof S!=="undefined"&&S.me)||""
+  });
+  const paint=()=>{
+    const draft=casesLocalDraft(issueFromForm());
+    from.value=draft.from;
+    if(!dirty.to) to.value=draft.to||"";
+    if(!dirty.cc) cc.value=(draft.cc||[]).join(", ");
+    // Subject and Body stay as the user typed them (empty until they type).
+  };
+  const setOpen=on=>{
+    compose.style.display=on?"":"none";
+    if(save) save.textContent=on?"Save issue & send case email":"Log it";
+    if(on) paint();
+  };
+  cb.addEventListener("change",()=>setOpen(cb.checked));
+  ["change","input"].forEach(ev=>{
+    if(machSel) machSel.addEventListener(ev,()=>{ if(cb.checked) paint(); });
+    if(kindSel) kindSel.addEventListener(ev,()=>{ if(cb.checked) paint(); });
+    if(titleIn) titleIn.addEventListener(ev,()=>{ if(cb.checked) paint(); });
+    if(notesIn) notesIn.addEventListener(ev,()=>{ if(cb.checked) paint(); });
+    if(solIn) solIn.addEventListener(ev,()=>{ if(cb.checked) paint(); });
+    if(dateIn) dateIn.addEventListener(ev,()=>{ if(cb.checked) paint(); });
+    if(downCb) downCb.addEventListener(ev,()=>{ if(cb.checked) paint(); });
+  });
+  paint();
+  setOpen(false);
+
+  if(save){
+    const origClick=save.onclick;
+    save.onclick=async function(){
+      if(!cb.checked) return origClick.call(this);
+      if(errEl) errEl.textContent="";
+      to.style.borderColor=""; sub.style.borderColor=""; body.style.borderColor="";
+      const toVal=to.value.trim(), subVal=sub.value.trim(), bodyVal=body.value.trim();
+      if(!toVal){ to.focus(); to.style.borderColor="var(--bad)"; if(errEl) errEl.textContent="Enter a To address before sending."; return; }
+      if(!/^[^\s@]+@[^\s@]+\.[^\s@]+/.test(toVal.split(/[;,]/)[0].trim())){ to.focus(); to.style.borderColor="var(--bad)"; if(errEl) errEl.textContent="Enter a valid To address."; return; }
+      if(!subVal){ sub.focus(); sub.style.borderColor="var(--bad)"; if(errEl) errEl.textContent="Subject is required."; return; }
+      if(!bodyVal){ body.focus(); body.style.borderColor="var(--bad)"; if(errEl) errEl.textContent="Message body is required."; return; }
+      if(!confirm("Send this email to "+toVal+"?")) return;
+      CS.pendingSend={to:to.value, cc:cc.value, subject:sub.value, body:body.value, draftNo:CS.nextNo||""};
+      await origClick.call(this);
+      if(CS.pendingSend) CS.pendingSend=null;
+      const x=CS._afterLog; CS._afterLog=null;
+      if(x){
+        casesFlash(x.msg);
+        if(x.case) casesOpenView(x.case, Object.assign({}, x.issue, {caseFiled:true, caseNo:x.case.caseNo}));
+      }
+    };
+  }
+}
+
+function casesWatchWrites(){
+  if(!S || !S.db || S.db.__cases) return;
+  const orig=S.db.doc.bind(S.db);
+  S.db.doc=function(path){
+    const rec=orig(path);
+    if(/^events\//.test(path||"")){
+      const id=String(path).split("/")[1];
+      const wrap=op=>{
+        const fn=rec[op];
+        rec[op]=function(d){
+          return Promise.resolve(fn.apply(this, arguments)).then(async res=>{
+            if(CS.pendingSend && op==="set"){
+              const mail=CS.pendingSend; CS.pendingSend=null;
+              const issue=Object.assign({}, d||{}, {id});
+              try{
+                const out=await casesCall("casesSend", {
+                  issue: casesIssuePayload(issue),
+                  to: mail.to, cc: mail.cc, subject: mail.subject, body: mail.body,
+                  draftNo: mail.draftNo||"", attachments: mail.attachments||[]
+                }, S.me||"");
+                casesApply(out);
+                casesPatchEvent(issue.id, {caseFiled:true, caseNo:(out.case&&out.case.caseNo)||""});
+                if(out.sent!==false){
+                  CS._afterLog={type:"ok", case:out.case, issue, msg:"Case "+((out.case&&out.case.caseNo)||"")+" opened and emailed."};
+                }else{
+                  CS._afterLog={type:"fail", case:out.case, issue, msg:"Issue saved, but the case email was not sent"+(out.error?": "+out.error:".")+" You can retry from the case."};
+                }
+              }catch(err){
+                CS._afterLog={type:"fail", case:null, issue, msg:"Issue saved, but the case email was not sent: "+(err&&err.message||err)};
+              }
+            }
+            return res;
+          });
+        };
+      };
+      wrap("set"); wrap("update");
+    }
+    return rec;
+  };
+  S.db.__cases=true;
+}
+
+function casesStatusChip(c){
+  const st=c&&c.status;
+  if(st==="Closed") return h("span",{class:"chip info",text:st});
+  if(st==="Not sent") return h("span",{class:"chip warn",text:st});
+  return h("span",{class:"chip good",text:st||"Open"});
+}
+function casesOpenBox(e){
+  const c=casesFor(e);
+  if(c){
+    return h("div",{class:"cases-casebox",id:"cases-box-"+e.id},
+      h("div",{class:"t"}, h("b",{text:c.caseNo}), " · ", casesStatusChip(c),
+        c.opened?h("span",{class:"faint",text:" · opened "+c.opened+(c.openedBy?" by "+who(c.openedBy):"")}):null,
+        c.status==="Not sent"?h("div",{class:"hint",text:"Email was not sent — open the case to retry."}):null),
+      h("button",{class:"btn small primary",text:"View case",onclick:()=>casesOpenView(c,e)}));
+  }
+  const legacy=e.caseFiled?h("div",{class:"hint",text:"Already marked filed"+(e.caseNo?" #"+e.caseNo:"")+" — open a case here to start the emailed thread."}):null;
+  return h("div",{class:"cases-openbox",id:"cases-box-"+e.id,style:"margin:6px 0 8px;cursor:pointer",onclick:ev=>{ if(ev.target.closest("button,input")) return; casesOpenCompose(e); }},
+    h("div",{style:"flex:1"}, h("b",{text:"Open A Case"}), legacy),
+    h("button",{class:"btn small primary",text:"Open A Case",onclick:ev=>{ ev.preventDefault(); ev.stopPropagation(); casesOpenCompose(e); }}));
+}
+
+const _casesSupportFlags = typeof supportFlags==="function" ? supportFlags : null;
+supportFlags = function(e){
+  const mk=(field,label)=>{ const cb=h("input",{type:"checkbox",checked:!!e[field]});
+    cb.addEventListener("change",async()=>{ if(!needDb()){cb.checked=!cb.checked;return;} try{ await S.db.doc("events/"+e.id).update({[field]:cb.checked}); }catch(err){ cb.checked=!cb.checked; S.err="Couldn't save: "+(err.message||err); render(); } });
+    return h("label",{style:"display:inline-flex;gap:5px;align-items:center;margin-right:14px"},cb,label); };
+  const flags=h("div",{class:"m",style:"margin-top:4px"}, mk("remoteNeeded","Needs remote support connection"), e.partNeeded?mk("partOrdered","Part ordered"):null);
+  return h("div",{class:"cases-flags"}, casesOpenBox(e), flags);
+};
+const _casesFlagChips = typeof flagChips==="function" ? flagChips : null;
+flagChips = function(e){
+  const c=casesFor(e);
+  const chips=[];
+  if(c) chips.push(h("span",{class:"chip "+(c.status==="Closed"?"info":c.status==="Not sent"?"warn":"good"),style:"margin-left:6px;cursor:pointer",text:c.caseNo+(c.status==="Closed"?" · closed":c.status==="Not sent"?" · not sent":""),onclick:()=>casesOpenView(c,e)}));
+  else if(e.caseFiled) chips.push(h("span",{class:"chip info",style:"margin-left:6px",text:"Case filed"+(e.caseNo?" #"+e.caseNo:"")}));
+  if(e.remoteNeeded) chips.push(h("span",{class:"chip warn",style:"margin-left:6px",text:"Remote support needed"}));
+  return chips;
+};
+function casesHasCase(e){ return !!(e && (e.caseFiled || casesFor(e))); }
+function casesSplitOpen(x){
+  const open=(x && x.open) || [];
+  return { issues: open.filter(e=>!casesHasCase(e)), cases: open.filter(e=>casesHasCase(e)) };
+}
+function casesGoToIssue(e){
+  if(!e) return;
+  const dest="m-"+(typeof slug==="function"?slug(e.machine):String(e.machine||"").toLowerCase());
+  const reveal=()=>{
+    const box=document.getElementById("cases-box-"+e.id);
+    const card=box && box.closest(".ev");
+    if(card){
+      if(card.scrollIntoView) card.scrollIntoView({block:"center"});
+      card.classList.add("cases-issue-flash");
+      setTimeout(()=>card.classList.remove("cases-issue-flash"), 1600);
+    }
+  };
+  const here=(typeof route==="function"?route():(location.hash||"").slice(1));
+  if(here===dest){ reveal(); return; }
+  location.hash=dest;
+  setTimeout(reveal, 80);
+}
+function casesOpenIssueOrCase(e){
+  const c=casesFor(e);
+  if(c) casesOpenView(c, e);
+  else casesGoToIssue(e);
+}
+function casesPickList(title, items, onPick){
+  const close=()=>scrim.remove();
+  const body=h("div",{class:"cases-pick"});
+  if(!items.length) body.append(h("div",{class:"empty",text:/cases/i.test(title)?"No open cases.":"No open issues without a case."}));
+  else items.forEach(it=>{
+    body.append(h("button",{class:"cases-pick-item",type:"button",onclick:()=>{ close(); onPick(it); }},
+      h("b",{text:it.title}), it.sub?h("div",{class:"faint",text:it.sub}):null));
+  });
+  const scrim=h("div",{class:"scrim cases-pick-scrim",onclick:ev=>{ if(ev.target===scrim) close(); }},
+    h("div",{class:"modal cases-pick-modal",role:"dialog"},
+      h("h2",{text:title}), body,
+      h("div",{class:"actions"}, h("button",{class:"btn",text:"Close",onclick:close}))));
+  document.body.append(scrim);
+}
+function casesPickFromDonut(kind, split, ev){
+  if(ev){ ev.preventDefault(); ev.stopPropagation(); }
+  const items=kind==="cases"?split.cases:split.issues;
+  const title=kind==="cases"?"Open cases":"Open issues";
+  if(items.length===1){
+    if(kind==="cases") casesOpenIssueOrCase(items[0]);
+    else casesGoToIssue(items[0]);
+    return;
+  }
+  casesPickList(title, items.map(e=>{
+    const c=casesFor(e);
+    return {
+      e,
+      title: kind==="cases" ? ((c && c.caseNo)||e.caseNo||"Case")+" · "+(e.title||"Issue") : (e.title||"Issue"),
+      sub: (typeof mlabel==="function"?mlabel(e.machine):e.machine)+(e.opened?" · opened "+(typeof fmtDate==="function"?fmtDate(e.opened):e.opened):"")
+    };
+  }), it=>{
+    if(kind==="cases") casesOpenIssueOrCase(it.e);
+    else casesGoToIssue(it.e);
+  });
+}
+function casesBindDonut(el, split){
+  if(!el) return el;
+  el.classList.add("cases-issues-donut");
+  el.addEventListener("click", ev=>ev.stopPropagation());
+  const spans=[...(el.querySelector(".lg")?el.querySelector(".lg").children:[])].filter(n=>n.tagName==="SPAN");
+  const bind=(node, kind)=>{
+    if(!node) return;
+    node.classList.add("cases-hit");
+    node.setAttribute("role","button");
+    node.tabIndex=0;
+    node.addEventListener("click", ev=>casesPickFromDonut(kind, split, ev));
+    node.addEventListener("keydown", ev=>{ if(ev.key==="Enter"||ev.key===" ") casesPickFromDonut(kind, split, ev); });
+  };
+  bind(spans[0], "issues");
+  bind(spans[1], "cases");
+  const circles=[...el.querySelectorAll("svg circle")];
+  if(circles.length>=2){
+    const hook=(circle, kind, count)=>{
+      if(!count) return;
+      circle.classList.add("cases-arc");
+      circle.style.cursor="pointer";
+      circle.addEventListener("click", ev=>casesPickFromDonut(kind, split, ev));
+    };
+    hook(circles[0], "cases", split.cases.length);
+    hook(circles[1], "issues", split.issues.length);
+  }
+  return el;
+}
+const _casesIssuesDonut = typeof issuesDonut==="function" ? issuesDonut : null;
+if(_casesIssuesDonut) issuesDonut = function(x){
+  const split=casesSplitOpen(x);
+  return casesBindDonut(donut("Open Issues", split.issues.length, "Issues", split.cases.length, "Cases"), split);
+};
+
+
+function casesPartsOrderedQty(){
+  const orders=(typeof S!=="undefined" && S.orders) || [];
+  const events=(typeof S!=="undefined" && S.events) || [];
+  const onOrder=orders.filter(o=>String(o.status||"").toLowerCase()==="ordered");
+  let qty=onOrder.reduce((n,o)=>{ const q=Number(o.qty); return n+(isFinite(q)&&q>0?q:1); },0);
+  const tied=new Set(onOrder.map(o=>o.issueId).filter(Boolean));
+  events.forEach(e=>{
+    if(!e || e.status==="resolved") return;
+    if(!(e.partOrdered===true || String(e.partOrdered).toUpperCase()==="TRUE")) return;
+    if(e.id && tied.has(e.id)) return;
+    qty+=1;
+  });
+  return qty;
+}
+function casesDiesToBeOrdered(){
+  const dies=(typeof DZ!=="undefined" && DZ.dies) || [];
+  return dies.filter(d=>(+d.inUse||0)===0).length;
+}
+function casesFleetRow(ft){
+  ft=ft||(typeof $==="function"?$("#fleet-totals"):document.getElementById("fleet-totals"));
+  if(!ft) return null;
+  return [...ft.children].find(c=>c.tagName==="DIV" && /flex/.test(c.getAttribute("style")||""))||null;
+}
+function casesDonutTitle(el){
+  const dt=el && el.querySelector && el.querySelector(".dt");
+  return ((dt && dt.textContent) || "").replace(/\s+/g," ").trim();
+}
+function casesIsFleetPartsTile(el){
+  if(!el) return false;
+  const t=casesDonutTitle(el);
+  return el.id==="fleet-parts-ordered" || el.id==="fleet-spares" || (el.classList && el.classList.contains("sp-stat")) || t==="Parts" || t==="Parts Ordered" || t==="Spare parts";
+}
+function casesIsFleetDiesTile(el){
+  if(!el) return false;
+  const t=casesDonutTitle(el);
+  return el.id==="fleet-dies" || (el.classList && el.classList.contains("dz-stat")) || t==="Dies" || t==="Dies To Be Ordered";
+}
+function casesTileOrWrap(row, el){
+  if(!el) return null;
+  if(el.parentElement && el.parentElement!==row && el.parentElement.parentElement===row) return el.parentElement;
+  return el;
+}
+function casesPaintStatBody(el, title, n, sub){
+  const loading=n==="…";
+  const num=loading?0:Number(n)||0;
+  const color=loading?"var(--muted)":(num?"var(--warn)":"var(--good)");
+  el.replaceChildren(
+    h("div",{class:"dt",text:title}),
+    h("div",{class:"big",style:"color:"+color,text:String(n)}),
+    h("div",{style:"font-size:12px;font-weight:600;color:"+color,text:sub})
+  );
+}
+function casesMakeStatLink(id, href, cls, title, n, sub){
+  const el=h("a",{class:"donut "+cls,id,href,style:"width:140px"});
+  casesPaintStatBody(el, title, n, sub);
+  return el;
+}
+let casesDiesInflight=null;
+function casesEnsureDiesCounts(){
+  if(typeof DZ!=="undefined" && DZ.loaded) return casesDiesInflight;
+  if(casesDiesInflight) return casesDiesInflight;
+  const apply=d=>{
+    try{ if(typeof dzApply==="function") dzApply(d); }catch(e){}
+    try{ casesRetileFleetStats(); }catch(e){}
+  };
+  const fail=e=>{
+    try{ if(typeof DZ!=="undefined"){ DZ.loaded=true; DZ.err=(e&&e.message)||String(e||"Couldn't load dies"); } }catch(x){}
+    try{ casesRetileFleetStats(); }catch(x){}
+  };
+  casesDiesInflight=new Promise(ok=>{
+    const done=()=>{ ok(); };
+    try{
+      if(typeof google!=="undefined" && google.script && google.script.run){
+        google.script.run.withSuccessHandler(d=>{ apply(d); done(); }).withFailureHandler(e=>{ fail(e); done(); }).diesList();
+        return;
+      }
+    }catch(e){ fail(e); }
+    done();
+  });
+  return casesDiesInflight;
+}
+let casesRetileQueued=false;
+function casesRetileFleetStats(){
+  casesRetileFleetStatsNow();
+  if(!casesRetileQueued){
+    casesRetileQueued=true;
+    Promise.resolve().then(()=>{ casesRetileQueued=false; try{ casesRetileFleetStatsNow(); }catch(e){} });
+  }
+}
+function casesRetileFleetStatsNow(){
+  const r=typeof route==="function"?route():(location.hash||"").slice(1);
+  if(r==="parts" || r==="dies" || r==="setup") return;
+  const ft=typeof $==="function"?$("#fleet-totals"):document.getElementById("fleet-totals");
+  const row=casesFleetRow(ft);
+  if(!row) return;
+  const n=casesPartsOrderedQty();
+  let keepParts=row.querySelector("#fleet-parts-ordered");
+  if(keepParts){
+    casesPaintStatBody(keepParts, "Parts Ordered", n, "On order");
+    keepParts.setAttribute("href","#parts");
+  } else {
+    const found=[...row.querySelectorAll(".donut")].find(casesIsFleetPartsTile);
+    const neu=casesMakeStatLink("fleet-parts-ordered","#parts","sp-stat","Parts Ordered",n,"On order");
+    if(found) casesTileOrWrap(row,found).replaceWith(neu);
+    else {
+      const iss=[...row.querySelectorAll(".donut")].find(el=>casesDonutTitle(el)==="Open Issues");
+      const ref=iss?casesTileOrWrap(row,iss):row.querySelector("#fleet-pm");
+      if(ref && ref.nextSibling) row.insertBefore(neu, ref.nextSibling);
+      else if(ref) row.append(neu);
+      else row.append(neu);
+    }
+    keepParts=row.querySelector("#fleet-parts-ordered");
+  }
+  const loaded=typeof DZ!=="undefined" && DZ.loaded;
+  const d=loaded?casesDiesToBeOrdered():"…";
+  let keepDies=row.querySelector("#fleet-dies");
+  if(keepDies && casesDonutTitle(keepDies)==="Dies To Be Ordered"){
+    casesPaintStatBody(keepDies, "Dies To Be Ordered", d, "0 In Use");
+    keepDies.setAttribute("href","#dies");
+  } else {
+    const found=[...row.querySelectorAll(".donut")].find(casesIsFleetDiesTile);
+    const neu=casesMakeStatLink("fleet-dies","#dies","dz-stat","Dies To Be Ordered",d,"0 In Use");
+    if(found) casesTileOrWrap(row,found).replaceWith(neu);
+    else {
+      const after=row.querySelector("#fleet-parts-ordered");
+      const nabar=[...row.children].find(c=>c.classList && c.classList.contains("nabar"));
+      if(after && after.nextSibling) row.insertBefore(neu, after.nextSibling);
+      else if(nabar) row.insertBefore(neu, nabar);
+      else row.append(neu);
+    }
+    keepDies=row.querySelector("#fleet-dies");
+  }
+  [...row.querySelectorAll(".donut")].forEach(el=>{
+    if(el===keepParts || el===keepDies) return;
+    if(!casesIsFleetPartsTile(el) && !casesIsFleetDiesTile(el)) return;
+    const wrap=casesTileOrWrap(row,el);
+    if(wrap && wrap!==keepParts && wrap!==keepDies) wrap.remove();
+  });
+  if(!loaded) casesEnsureDiesCounts();
+}
+
+function casesTrimMachineCards(){
+  document.querySelectorAll(".mcard").forEach(card=>{
+    card.querySelectorAll(".facts span").forEach(sp=>{
+      const t=(sp.textContent||"").replace(/\s+/g," ").trim();
+      if(/hrs down \(this wk\)$/.test(t) || /run hrs \(this wk\)$/.test(t) || /of up hrs$/.test(t)) sp.remove();
+    });
+    card.querySelectorAll(".facts").forEach(row=>{
+      if(![...row.children].some(n=>(n.textContent||"").trim())) row.remove();
+    });
+  });
+}
+
+function casesModal(title, body, actions, wide){
+  const close=()=>scrim.remove();
+  const err=h("div",{class:"formerr"});
+  const scrim=h("div",{class:"scrim",onclick:e=>{ if(e.target===scrim) close(); }},
+    h("div",{class:"modal"+(wide?" cases-modal":""),role:"dialog"}, h("h2",{text:title}), body, err, actions||h("div")));
+  document.body.append(scrim);
+  const first=scrim.querySelector("input,select,textarea"); if(first) first.focus();
+  return {err, close, scrim};
+}
+
+async function casesOpenCompose(issue){
+  if(!issue || !issue.id){ S.err="Save the issue first, then open a case."; render(); return; }
+  if(casesFor(issue) && casesFor(issue).status!=="Closed"){ casesOpenView(casesFor(issue), issue); return; }
+  const local=casesLocalDraft(issue);
+  const dirty={to:false, cc:false, subject:false, body:false};
+  const to=h("input",{value:local.to||"", placeholder:casesIsGm(issue.machine)?"ustech@gm.dk":"Vendor email"});
+  const cc=h("input",{value:(local.cc||casesCc()).join(", ")});
+  const from=h("input",{value:local.from||casesFrom()});
+  from.readOnly=true;
+  const sub=h("input",{value:local.subject||""});
+  const body=h("textarea",{rows:16, text:local.body||""});
+  const warn=h("div");
+  const att=h("div",{class:"muted",style:"font-size:12px;margin-bottom:8px",text:"No photos or attachments on this issue."});
+  const send=h("button",{class:"btn primary",text:"Send"});
+  const actions=h("div",{class:"actions"}, h("button",{class:"btn",text:"Cancel",onclick:()=>ui.close()}), send);
+  const ui=casesModal("Open A Case"+(local.draftNo?" · "+local.draftNo:""), h("div",null,
+    h("div",{class:"muted",style:"margin-bottom:10px;font-size:13px",text:"Review the message from maintenance@, then press Send. Nothing is sent until you do."}),
+    warn, att,
+    field("From", from),
+    field("To", to),
+    field("CC", cc),
+    field("Subject", sub),
+    field("Message", body)
+  ), actions, true);
+  const applyDraft=draft=>{
+    if(!draft) return;
+    if(draft.warning) warn.replaceChildren(h("div",{class:"cases-warn",text:draft.warning}));
+    if((draft.attachments||[]).length) att.textContent="Attachments: "+draft.attachments.map(a=>a.name).join(", ");
+    if(!dirty.to && draft.to!=null) to.value=draft.to||"";
+    if(!dirty.cc && draft.cc) cc.value=(draft.cc||[]).join(", ");
+    // Do not copy subject or body from the server — those fields stay empty until typed.
+  };
+  to.addEventListener("input",()=>{ dirty.to=true; });
+  cc.addEventListener("input",()=>{ dirty.cc=true; });
+  sub.addEventListener("input",()=>{ dirty.subject=true; });
+  body.addEventListener("input",()=>{ dirty.body=true; });
+  casesCall("casesDraft", casesIssuePayload(issue)).then(draft=>{ casesApply({setup:draft.setup, nextNo:draft.draftNo}); applyDraft(draft); }).catch(e=>{
+    warn.replaceChildren(h("div",{class:"cases-warn",text:String(e&&e.message||e)}));
+  });
+  send.onclick=async()=>{
+    ui.err.textContent=""; send.disabled=true;
+    try{
+      if(!to.value.trim()){ to.focus(); ui.err.textContent="Enter a To address before sending."; send.disabled=false; return; }
+      if(!sub.value.trim()){ sub.focus(); ui.err.textContent="Subject is required."; send.disabled=false; return; }
+      if(!body.value.trim()){ body.focus(); ui.err.textContent="Message body is required."; send.disabled=false; return; }
+      if(!confirm("Send this email to "+to.value.trim()+"?")){ send.disabled=false; return; }
+      const res=await casesCall("casesSend", {
+        issue: casesIssuePayload(issue),
+        to: to.value, cc: cc.value, subject: sub.value, body: body.value,
+        draftNo: (CS.nextNo||local.draftNo||""), attachments: []
+      }, S.me||"");
+      casesApply(res);
+      casesPatchEvent(issue.id, {caseFiled:true, caseNo:(res.case&&res.case.caseNo)||local.draftNo||""});
+      ui.close();
+      if(res.sent!==false) casesFlash("Case "+(res.case&&res.case.caseNo||"")+" opened"+(res.warning?". "+res.warning:" and emailed."));
+      else casesFlash("Issue kept, but the case email was not sent"+(res.error?": "+res.error:".")+" You can retry from the case.");
+      if(res.case) casesOpenView(res.case, Object.assign({}, issue, {caseFiled:true, caseNo:res.case.caseNo}));
+    }catch(err){ send.disabled=false; ui.err.textContent=err&&err.message||err; }
+  };
+}
+
+function casesIssuePayload(e){
+  return {
+    id:e.id, machine:e.machine, title:e.title||"", kind:e.kind||"", opened:e.opened||"",
+    machineDown:!!e.machineDown, downStart:e.downStart||null, notes:e.notes||"", solution:e.solution||"",
+    by:e.by||S.me||"", serial:e.serial||"",
+    photos:e.photos||e.attachments||e.files||[]
+  };
+}
+
+async function casesOpenView(c, issue){
+  const hold={c, messages:[], warning:"", loading:true};
+  const isUnsent=()=>hold.c.status==="Not sent" || (hold.c.status!=="Closed" && !hold.c.threadId);
+  const thread=h("div",{class:"cases-thread",text:"Loading correspondence…"});
+  const warn=h("div");
+  const reply=h("textarea",{rows:5, placeholder:"Reply…"});
+  const send=h("button",{class:"btn primary",text:"Send reply"});
+  const retry=h("button",{class:"btn primary",text:"Retry send"});
+  const refresh=h("button",{class:"btn",text:"Refresh"});
+  const closeBtn=h("button",{class:"btn danger",text:"Close case"});
+  const retryTo=h("input",{value:hold.c.to||""});
+  const retryCc=h("input",{value:hold.c.cc||""});
+  const retrySub=h("input",{value:hold.c.subject||""});
+  const retryBody=h("textarea",{rows:10, text:hold.c.body||""});
+  const retryBox=h("div",{class:"cases-inline",id:"cases-retry-box"}, field("To", retryTo), field("CC", retryCc), field("Subject", retrySub), field("Body", retryBody));
+  const head=h("div",{class:"muted",style:"margin-bottom:10px;font-size:13px"});
+  const paintHead=()=>{
+    const bits=[
+      h("div",null, h("b",{text:hold.c.caseNo}), " · ", casesStatusChip(hold.c), hold.c.machine?h("span",{text:" · "+mlabel(hold.c.machine)}):null),
+      h("div",{class:"faint",text:"Opened "+(hold.c.opened||"")+(hold.c.openedBy?" by "+who(hold.c.openedBy):"")+(hold.c.threadId?"":" · no Gmail thread")})
+    ];
+    if(hold.c.status==="Closed"&&hold.c.closed) bits.push(h("div",{class:"faint",text:"Closed "+hold.c.closed+(hold.c.closedBy?" by "+who(hold.c.closedBy):"")}));
+    head.replaceChildren(...bits);
+  };
+  paintHead();
+  const replyBox=h("div",{class:"cases-reply"}, field("Reply (same To / CC)", reply));
+  const actions=h("div",{class:"actions"}, h("button",{class:"btn",text:"Done",onclick:()=>ui.close()}), refresh, closeBtn, retry, send);
+  const ui=casesModal("Case "+(hold.c.caseNo||""), h("div",null, head, warn, retryBox, thread, replyBox), actions, true);
+  const syncUnsent=()=>{
+    const u=isUnsent() && hold.c.status!=="Closed";
+    retryBox.style.display=u?"":"none";
+    retry.style.display=u?"":"none";
+    replyBox.style.display=u||hold.c.status==="Closed"?"none":"";
+    send.style.display=u||hold.c.status==="Closed"?"none":"";
+    if(hold.c.status==="Closed"){ closeBtn.style.display="none"; retry.style.display="none"; retryBox.style.display="none"; }
+  };
+  const paintThread=()=>{
+    const notes=[];
+    if(hold.warning) notes.push(h("div",{class:"cases-warn",text:hold.warning}));
+    warn.replaceChildren(...notes);
+    if(!hold.messages.length){ thread.replaceChildren(h("div",{class:"empty",text:hold.loading?"Loading correspondence…":"No messages in this case yet."})); return; }
+    thread.replaceChildren(...hold.messages.map(m=>h("div",{class:"cases-msg "+(m.direction||"")},
+      h("div",{class:"meta"}, h("span",{class:"from",text:m.from||"(unknown)"}), h("span",{text:m.date||""}), m.direction==="in"?h("span",{class:"chip good",text:"Vendor"}):h("span",{class:"chip info",text:"Sent"})),
+      m.to||m.cc?h("div",{class:"faint",style:"font-size:12px;margin-bottom:6px",text:(m.to?"To: "+m.to:"")+(m.cc?" · CC: "+m.cc:"")}):null,
+      h("div",{class:"body",text:m.body||""}),
+      (m.attachments&&m.attachments.length)?h("div",{class:"atts",text:"Attachments: "+m.attachments.join(", ")}):null
+    )));
+    if(thread.scrollHeight>thread.clientHeight+20) thread.scrollTop=thread.scrollHeight;
+  };
+  const load=async()=>{
+    hold.loading=true; paintThread();
+    try{
+      const res=await casesCall("casesGetThread", hold.c.id);
+      hold.c=res.case||hold.c; hold.messages=res.messages||[]; hold.warning=res.warning||""; hold.loading=false;
+      if(isUnsent()){
+        retryTo.value=hold.c.to||retryTo.value;
+        retryCc.value=hold.c.cc||retryCc.value;
+        retrySub.value=hold.c.subject||retrySub.value;
+        if(hold.c.body) retryBody.value=hold.c.body;
+      }
+      paintHead(); syncUnsent(); paintThread();
+    }catch(err){ hold.loading=false; hold.warning=err&&err.message||String(err); paintThread(); }
+  };
+  refresh.onclick=()=>load();
+  retry.onclick=async()=>{
+    ui.err.textContent="";
+    if(!retryTo.value.trim()||!retrySub.value.trim()||!retryBody.value.trim()){ ui.err.textContent="To, Subject, and Body are required."; return; }
+    if(!confirm("Send this email to "+retryTo.value.trim()+"?")) return;
+    retry.disabled=true;
+    try{
+      const res=await casesCall("casesRetrySend", hold.c.id, {to:retryTo.value, cc:retryCc.value, subject:retrySub.value, body:retryBody.value}, S.me||"");
+      casesApply(res);
+      hold.c=res.case||hold.c;
+      if(res.sent!==false){
+        hold.messages=res.messages||hold.messages;
+        hold.warning=res.warning||"";
+        casesFlash("Case "+hold.c.caseNo+" emailed.");
+        await load();
+      }else{
+        hold.warning=res.error||res.warning||"The email was not sent.";
+        paintHead(); syncUnsent(); paintThread();
+        ui.err.textContent=hold.warning;
+      }
+    }catch(err){ ui.err.textContent=err&&err.message||err; }
+    finally{ retry.disabled=false; }
+  };
+  send.onclick=async()=>{
+    ui.err.textContent="";
+    if(!reply.value.trim()){ reply.focus(); return; }
+    send.disabled=true;
+    try{
+      const res=await casesCall("casesReply", hold.c.id, {body:reply.value, to:hold.c.to, cc:hold.c.cc}, S.me||"");
+      casesApply(res);
+      hold.c=res.case||hold.c; hold.messages=res.messages||hold.messages; hold.warning=res.warning||"";
+      reply.value="";
+      paintHead(); paintThread();
+    }catch(err){ ui.err.textContent=err&&err.message||err; }
+    finally{ send.disabled=false; }
+  };
+  closeBtn.onclick=async()=>{
+    if(hold.c.status==="Closed"){ ui.err.textContent="This case is already closed."; return; }
+    if(!confirm("Close case "+hold.c.caseNo+"? This doesn't email the vendor or resolve the issue.")) return;
+    closeBtn.disabled=true;
+    try{
+      const res=await casesCall("casesClose", hold.c.id, S.me||"");
+      casesApply(res);
+      hold.c=res.case||hold.c;
+      paintHead(); syncUnsent();
+      casesFlash("Closed "+hold.c.caseNo+".");
+    }catch(err){ ui.err.textContent=err&&err.message||err; closeBtn.disabled=false; }
+  };
+  syncUnsent();
+  load();
+}
+
+try{
+  const _casesRender=render;
+  render=function(){ const r=_casesRender.apply(this, arguments); try{ casesWatchWrites(); casesTrimMachineCards(); casesRetileFleetStats(); }catch(e){} return r; };
+  const _casesOpenIssue=openIssue;
+  openIssue=function(){
+    try{ casesWatchWrites(); }catch(e){}
+    const before=document.querySelectorAll(".scrim").length;
+    const r=_casesOpenIssue.apply(this, arguments);
+    try{ const all=document.querySelectorAll(".scrim"); if(all.length>before) casesHookLogForm(all[all.length-1]); }catch(e){ console.warn("cases hook:", e); }
+    return r;
+  };
+
+  if(typeof spLoad==="function"){ const _sp=spLoad; spLoad=async function(){ const r=await _sp.apply(this, arguments); try{ casesRetileFleetStats(); }catch(e){} return r; }; }
+  if(typeof dzLoad==="function"){ const _dz=dzLoad; dzLoad=async function(){ const r=await _dz.apply(this, arguments); try{ casesRetileFleetStats(); }catch(e){} return r; }; }
+  if(typeof dzDecorate==="function"){ const _dzDec=dzDecorate; dzDecorate=function(){ const r=_dzDec.apply(this, arguments); try{ casesRetileFleetStatsNow(); }catch(e){} return r; }; }
+}catch(e){ console.warn("cases add-on couldn't attach:", e); }
+try{ window.casesTrimMachineCardsForTest=casesTrimMachineCards; window.casesRetileFleetStatsForTest=casesRetileFleetStats; window.casesPartsOrderedQtyForTest=casesPartsOrderedQty; window.casesDiesToBeOrderedForTest=casesDiesToBeOrdered; }catch(e){}
+casesLoad();
+setInterval(()=>{ if(!document.hidden && !document.querySelector(".scrim")) casesLoad(false); }, 60000);
+</script>

@@ -1,0 +1,276 @@
+<!--
+  Die Orders add-on for the Print X Machine Maintenance page.
+  Not served on its own: dieOrdersPatchIndex() copies the two blocks below
+  into the live page — CSS after the first <style>, JS just before the final
+  init(); — so it can use h(), modal(), render(), route(), dzTable, dzActs,
+  and casesDiesToBeOrdered when present.
+  v1: On Order column and Order action on the Dies table; open orders exclude
+  a die from the Dies To Be Ordered overview tile; print-to-receive is server-side.
+  v1.1: Keep the tile on "…" until die orders have loaded, then exclude any die
+  with an open order (using openQtyByDie and string/number die # keys). A later
+  retile cannot paint the raw 0-In-Use count before that load finishes.
+-->
+<style id="dieorders-css">
+.dz-table th.dz-onorder,.dz-table td.dz-onorder{text-align:right;white-space:nowrap}
+.dz-table td.dz-onorder button.linkish{background:none;border:0;padding:0;font:inherit;font-weight:700;color:var(--accent);cursor:pointer}
+.dz-table td.dz-onorder button.linkish:hover{text-decoration:underline}
+.dieorders-detail .row{display:flex;gap:10px;flex-wrap:wrap;align-items:baseline;margin:6px 0}
+.dieorders-detail .k{color:var(--muted);min-width:110px}
+</style>
+<script id="dieorders-js">
+const DO = { orders:[], openQtyByDie:{}, loaded:false, inflight:null, err:null };
+
+function dieOrdersCall(fn, ...args){
+  return new Promise((ok,fail)=>google.script.run.withSuccessHandler(ok).withFailureHandler(fail)[fn](...args));
+}
+function dieOrdersKey(v){ return String(v==null?"":v).trim().toUpperCase(); }
+function dieOrdersIsOpen(o){ return String(o&&o.status||"").toLowerCase()==="ordered"; }
+function dieOrdersRemaining(o){
+  const qty=Number(o&&o.qty)||0, got=Number(o&&o.receivedQty)||0;
+  return Math.max(0, qty-got);
+}
+function dieOrdersBuildOpenMap(list){
+  const map={};
+  (list||[]).forEach(o=>{
+    if(!dieOrdersIsOpen(o)) return;
+    const rem=dieOrdersRemaining(o);
+    if(rem<=0) return;
+    const k=dieOrdersKey(o.dieNo);
+    if(!k) return;
+    map[k]=(map[k]||0)+rem;
+  });
+  return map;
+}
+function dieOrdersSyncOpenMap(fromServer){
+  if(fromServer && typeof fromServer==="object"){
+    const map={};
+    Object.keys(fromServer).forEach(k=>{
+      const key=dieOrdersKey(k);
+      const n=Number(fromServer[k])||0;
+      if(key && n>0) map[key]=n;
+    });
+    DO.openQtyByDie=map;
+  } else {
+    DO.openQtyByDie=dieOrdersBuildOpenMap(DO.orders);
+  }
+}
+function dieOrdersForDie(dieNo){
+  const k=dieOrdersKey(dieNo);
+  return (DO.orders||[]).filter(o=>dieOrdersKey(o.dieNo)===k);
+}
+function dieOrdersOpenFor(dieNo){
+  return dieOrdersForDie(dieNo).filter(o=>dieOrdersIsOpen(o) && dieOrdersRemaining(o)>0);
+}
+function dieOrdersOpenQtyFor(d){
+  const no=d&&(d.dieNo||d);
+  const k=dieOrdersKey(no);
+  if(k && DO.openQtyByDie && Object.prototype.hasOwnProperty.call(DO.openQtyByDie,k))
+    return Number(DO.openQtyByDie[k])||0;
+  return dieOrdersOpenFor(no).reduce((n,o)=>n+dieOrdersRemaining(o),0);
+}
+function dieOrdersTip(orders){
+  return orders.map(o=>{
+    const bits=["Order #"+(o.orderNo||o.id)];
+    if(o.orderedAt) bits.push("date "+o.orderedAt);
+    if(o.expectedShip) bits.push("expected ship "+o.expectedShip);
+    if(o.vendor) bits.push(o.vendor);
+    const rem=dieOrdersRemaining(o);
+    if(rem && rem!==Number(o.qty)) bits.push(rem+" of "+o.qty+" open");
+    return bits.join(" · ");
+  }).join("\n");
+}
+
+function dieOrdersEnhanceTable(table){
+  if(!table || !table.querySelector || !table.querySelector("thead")) return table;
+  if(table.querySelector("th.dz-onorder")) dieOrdersRefreshCells(table);
+  else dieOrdersInsertColumn(table);
+  return table;
+}
+function dieOrdersHeaderIndex(table){
+  const ths=[...table.querySelectorAll("thead th")];
+  const stock=ths.findIndex(th=>/In Stock/i.test(th.textContent||""));
+  return stock>=0?stock+1:6;
+}
+function dieOrdersInsertColumn(table){
+  const i=dieOrdersHeaderIndex(table);
+  const th=h("th",{class:"r dz-onorder",text:"On Order"});
+  const headRow=table.querySelector("thead tr");
+  const href=headRow && headRow.children[i];
+  if(headRow){ if(href) headRow.insertBefore(th, href); else headRow.append(th); }
+  table.querySelectorAll("tbody tr").forEach(tr=>dieOrdersPaintRow(tr, i, true));
+}
+function dieOrdersRefreshCells(table){
+  const i=[...table.querySelectorAll("thead th")].findIndex(th=>th.classList.contains("dz-onorder"));
+  if(i<0) return;
+  table.querySelectorAll("tbody tr").forEach(tr=>dieOrdersPaintRow(tr, i, false));
+}
+function dieOrdersDieNoFromRow(tr){
+  const cell=tr.children[2];
+  const b=cell && cell.querySelector("b");
+  return ((b&&b.textContent)||(cell&&cell.textContent)||"").trim();
+}
+function dieOrdersPaintRow(tr, i, insert){
+  const dieNo=dieOrdersDieNoFromRow(tr);
+  const open=dieOrdersOpenFor(dieNo);
+  const qty=dieOrdersOpenQtyFor(dieNo);
+  const td=insert?h("td",{class:"r num dz-onorder"}):(tr.children[i]||null);
+  if(!td) return;
+  td.className="r num dz-onorder";
+  if(!qty){
+    td.replaceChildren(h("span",{class:"faint",text:"—"}));
+    td.removeAttribute("title");
+  } else {
+    const btn=h("button",{class:"linkish",text:String(qty),title:dieOrdersTip(open),onclick:ev=>{ ev.preventDefault(); ev.stopPropagation(); dieOrdersOpenDetail(dieNo); }});
+    td.replaceChildren(btn);
+    td.title=dieOrdersTip(open);
+  }
+  if(insert){
+    const ref=tr.children[i];
+    if(ref) tr.insertBefore(td, ref); else tr.append(td);
+  }
+}
+function dieOrdersPaintTable(){
+  document.querySelectorAll("table.dz-table").forEach(dieOrdersEnhanceTable);
+}
+
+function dieOrdersOpenForm(d){
+  const dieNo=(d&&d.dieNo)||"";
+  const vendor=h("input",{value:"Kocher & Beck"});
+  const qty=h("input",{type:"number",min:1,step:1,value:"1"});
+  const orderNo=h("input",{placeholder:"PO / confirmation #"});
+  const orderedAt=h("input",{placeholder:"YYYY-MM-DD",value:new Date().toISOString().slice(0,10)});
+  const ship=h("input",{placeholder:"YYYY-MM-DD"});
+  const notes=h("textarea",{rows:3,placeholder:"Optional notes"});
+  const field=(label,el)=>h("label",{style:"display:block;margin:0 0 8px"}, h("div",{class:"faint",style:"font-size:12px;margin-bottom:2px",text:label}), el);
+  const body=h("div",null,
+    h("div",{class:"muted",style:"margin-bottom:10px",text:"Die # "+dieNo+(d&&d.size?` · ${d.size}`:"")}),
+    h("div",{class:"two"}, field("Vendor",vendor), field("Quantity",qty)),
+    h("div",{class:"two"}, field("Order / PO #",orderNo), field("Ordered",orderedAt)),
+    field("Expected ship",ship),
+    field("Notes",notes));
+  const closeWrap=()=>{ const s=document.querySelector(".scrim.dieorders-scrim"); if(s) s.remove(); };
+  const actions=h("div",{class:"btns"},
+    h("button",{class:"btn",text:"Cancel",onclick:()=>closeWrap()}),
+    h("button",{class:"btn primary",text:"Log order",onclick:async ev=>{
+      ev.target.disabled=true;
+      try{
+        const r=await dieOrdersCall("dieOrdersAdd",{
+          dieNo, vendor:vendor.value, qty:+qty.value, orderNo:orderNo.value,
+          orderedAt:orderedAt.value, expectedShip:ship.value, notes:notes.value,
+          source:"manual", orderedBy:(typeof S!=="undefined"&&S.me)||""
+        });
+        dieOrdersUpsert(r&&r.order);
+        closeWrap();
+        dieOrdersAfterChange();
+      }catch(e){ ev.target.disabled=false; alert("Couldn't log the order: "+(e.message||e)); }
+    }}));
+  const scrim=h("div",{class:"scrim dieorders-scrim",onclick:e=>{ if(e.target===scrim) scrim.remove(); }},
+    h("div",{class:"modal",role:"dialog"}, h("h2",{text:"Order die "+dieNo}), body, actions));
+  document.body.append(scrim);
+  qty.focus();
+}
+function dieOrdersOpenDetail(dieNo){
+  const open=dieOrdersOpenFor(dieNo);
+  const all=dieOrdersForDie(dieNo);
+  let detailScrim=null;
+  const list=h("div",{class:"dieorders-detail"});
+  const show=open.length?open:all.slice(0,5);
+  if(!show.length){ list.append(h("div",{class:"empty",text:"No orders for this die."})); }
+  show.forEach(o=>{
+    const rem=dieOrdersRemaining(o);
+    list.append(h("div",{class:"ev",style:"margin-bottom:10px"},
+      h("div",{class:"t",text:(o.orderNo?("#"+o.orderNo+" · "):"")+(o.vendor||"")+" · qty "+o.qty+(rem&&rem!==o.qty?` (${rem} open)`:"")}),
+      h("div",{class:"m",text:`Status ${o.status}${o.orderedAt?` · ordered ${o.orderedAt}`:""}${o.expectedShip?` · expected ship ${o.expectedShip}`:""}${o.orderedBy?` · by ${o.orderedBy}`:""}`}),
+      o.notes?h("div",{class:"m",text:o.notes}):null,
+      dieOrdersIsOpen(o)?h("div",{class:"btns",style:"margin-top:6px"},
+        h("button",{class:"btn small done",text:"Mark received",onclick:async ev=>{ ev.target.disabled=true; try{ const r=await dieOrdersCall("dieOrdersReceive", o.id); dieOrdersUpsert(r&&r.order); detailScrim&&detailScrim.remove(); dieOrdersAfterChange(); }catch(e){ ev.target.disabled=false; alert("Couldn't update: "+(e.message||e)); } }}),
+        h("button",{class:"btn small",text:"Cancel order",onclick:async ev=>{ if(!confirm("Cancel this open order for die "+dieNo+"?")) return; ev.target.disabled=true; try{ const r=await dieOrdersCall("dieOrdersCancel", o.id); dieOrdersUpsert(r&&r.order); detailScrim&&detailScrim.remove(); dieOrdersAfterChange(); }catch(e){ ev.target.disabled=false; alert("Couldn't update: "+(e.message||e)); } }})
+      ):null));
+  });
+  detailScrim=h("div",{class:"scrim dieorders-scrim",onclick:e=>{ if(e.target===detailScrim) detailScrim.remove(); }},
+    h("div",{class:"modal",role:"dialog"},
+      h("h2",{text:"Orders for die "+dieNo}),
+      list,
+      h("div",{class:"btns"},
+        h("button",{class:"btn primary small",text:"Log another order",onclick:()=>{ detailScrim.remove(); const d=(typeof DZ!=="undefined"&&DZ.dies||[]).find(x=>dieOrdersKey(x.dieNo)===dieOrdersKey(dieNo)); dieOrdersOpenForm(d||{dieNo}); }}),
+        h("button",{class:"btn",text:"Close",onclick:()=>detailScrim.remove()}))));
+  document.body.append(detailScrim);
+}
+function dieOrdersUpsert(order){
+  if(!order||!order.id) return;
+  const i=(DO.orders||[]).findIndex(o=>o.id===order.id);
+  if(i>=0) DO.orders[i]=order; else DO.orders=[order].concat(DO.orders||[]);
+  dieOrdersSyncOpenMap();
+}
+function dieOrdersAfterChange(){
+  try{ dieOrdersPaintTable(); }catch(e){}
+  try{ if(typeof casesRetileFleetStats==="function") casesRetileFleetStats(); }catch(e){}
+}
+
+async function dieOrdersLoad(){
+  if(DO.inflight) return DO.inflight;
+  DO.inflight=dieOrdersCall("dieOrdersList").then(res=>{
+    DO.orders=(res&&res.orders)||[];
+    dieOrdersSyncOpenMap(res&&res.openQtyByDie);
+    DO.loaded=true; DO.err=null;
+    dieOrdersAfterChange();
+  }).catch(e=>{
+    DO.loaded=true; DO.err=(e&&e.message)||String(e);
+    dieOrdersAfterChange();
+  }).finally(()=>{ DO.inflight=null; });
+  return DO.inflight;
+}
+
+try{
+  if(typeof dzTable==="function"){
+    const _dzTable=dzTable;
+    dzTable=function(list,onSel){
+      const el=_dzTable.apply(this, arguments);
+      try{ dieOrdersEnhanceTable(el); }catch(e){ console.warn("die orders table:", e); }
+      return el;
+    };
+  }
+  if(typeof dzActs==="function"){
+    const _dzActs=dzActs;
+    dzActs=function(d){
+      const td=_dzActs.apply(this, arguments);
+      try{
+        if(td && !td.querySelector("[data-die-order]")){
+          const btn=h("button",{class:"btn small","data-die-order":"1",text:"Order",onclick:ev=>{ ev.preventDefault(); ev.stopPropagation(); dieOrdersOpenForm(d); }});
+          td.insertBefore(btn, td.firstChild);
+        }
+      }catch(e){}
+      return td;
+    };
+  }
+  if(typeof casesDiesToBeOrdered==="function"){
+    casesDiesToBeOrdered=function(){
+      const dies=(typeof DZ!=="undefined" && DZ.dies) || [];
+      return dies.filter(d=>(+d.inUse||0)===0 && dieOrdersOpenQtyFor(d)===0).length;
+    };
+    try{ window.casesDiesToBeOrderedForTest=casesDiesToBeOrdered; }catch(e){}
+  }
+  // Cases v1.4 paints the tile as soon as DZ.loaded; hold "…" until orders exist
+  // so a later retile cannot briefly (or permanently) show the raw 0-In-Use count.
+  if(typeof casesRetileFleetStatsNow==="function"){
+    const _casesRetileNow=casesRetileFleetStatsNow;
+    casesRetileFleetStatsNow=function(){
+      const r=_casesRetileNow.apply(this, arguments);
+      try{
+        if(!DO.loaded){
+          const el=document.querySelector("#fleet-dies");
+          if(el && typeof casesPaintStatBody==="function"){
+            casesPaintStatBody(el, "Dies To Be Ordered", "…", "0 In Use");
+            el.setAttribute("href","#dies");
+          }
+        }
+      }catch(e){}
+      return r;
+    };
+  }
+  const _doRender=render;
+  render=function(){ const r=_doRender.apply(this, arguments); try{ dieOrdersPaintTable(); }catch(e){} return r; };
+}catch(e){ console.warn("die orders add-on couldn't attach:", e); }
+try{ window.DO=DO; window.dieOrdersOpenQtyForTest=dieOrdersOpenQtyFor; window.dieOrdersPaintTableForTest=dieOrdersPaintTable; window.dieOrdersOpenFormForTest=dieOrdersOpenForm; }catch(e){}
+dieOrdersLoad();
+</script>

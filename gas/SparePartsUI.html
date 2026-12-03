@@ -1,0 +1,640 @@
+<!--
+  Spare Parts add-on v3 (sections; v2 scan codes + printable labels) for the Print X Machine Maintenance page.
+  Not served on its own: spPatchIndex() (SpareParts.gs) copies the two blocks below into the
+  live page — the CSS before its first </style>, the JS just before its final init(); call,
+  inside the page's own script so it can use h(), modal(), render(), S, machines() etc.
+  Scanning: any USB / Bluetooth scanner in keyboard mode (types the code, then Enter).
+  Labels: QR (qrcode-generator, MIT, embedded below — no CDN) or Code 128 (built in).
+-->
+<style id="sp-css">
+.sp-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.sp-tools input[type=search],.sp-tools select{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:6px 9px}
+.sp-tools input[type=search]{flex:1;min-width:220px}
+.sp-table td{font-size:13px}
+.sp-table tr.low td{background:var(--bad-bg)}
+.sp-table tr.hit td{box-shadow:inset 0 2px 0 var(--accent),inset 0 -2px 0 var(--accent)}
+.sp-table .acts{white-space:nowrap;text-align:right}
+.sp-table .acts .btn{margin-left:4px}
+.sp-table .ck{width:26px}
+.sp-table tr.sp-sec td{background:var(--soft);font-weight:700;font-size:13px;padding-top:8px;border-top:2px solid var(--line)}
+.sp-table tr.sp-sec .n{font-weight:400;color:var(--muted);margin-left:6px}
+.sp-code{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px;white-space:nowrap}
+.sp-pick{margin:6px 0 10px;padding:10px;border:1px dashed var(--line);border-radius:8px}
+.sp-pick .row{display:grid;grid-template-columns:1fr 64px 28px;gap:6px;margin-top:6px;align-items:center}
+.sp-pick select,.sp-pick input{border:1px solid var(--line);background:var(--bg);border-radius:6px;padding:5px 7px;width:100%}
+.sp-pick .warn{grid-column:1/-1;color:var(--warn);font-size:12px}
+.sp-mlist{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px}
+.sp-stat{width:140px;text-align:center;text-decoration:none;color:inherit;cursor:pointer}
+.sp-stat .big{font-size:38px;font-weight:700;line-height:1.1;margin-top:14px}
+.sp-scan{margin-bottom:12px;transition:box-shadow .15s}
+.sp-scan.ok{box-shadow:0 0 0 3px var(--good)}
+.sp-scan.bad{box-shadow:0 0 0 3px var(--bad)}
+.sp-scan .sp-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.sp-scan #sp-scan{flex:1;min-width:240px;font:600 18px "JetBrains Mono",ui-monospace,monospace;padding:10px 12px;border:2px solid var(--accent);border-radius:10px;background:var(--bg)}
+.sp-scan.rapid #sp-scan{border-color:var(--warn)}
+.sp-scan select,.sp-scan input[type=number]{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:7px 9px}
+.sp-scan .opt{display:inline-flex;gap:6px;align-items:center;font-size:13px}
+.sp-res{margin-top:10px;padding:12px;border-radius:10px;background:var(--soft)}
+.sp-res.ok{background:var(--good-bg)}
+.sp-res.bad{background:var(--bad-bg)}
+.sp-res.warn{background:var(--warn-bg)}
+.sp-res .nm{font-size:17px;font-weight:700}
+.sp-res .btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;align-items:center}
+.sp-res .btns .btn{padding:8px 14px}
+.sp-res .msg{font-weight:600;margin-bottom:6px}
+.sp-recent{margin-top:8px;font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 12px}
+.sp-lbl-prev{border:1px dashed var(--line);border-radius:6px;padding:8px;background:#fff;color:#000;display:inline-block}
+.sp-print-only{display:none}
+@media print{body.sp-printing>*:not(#sp-print){display:none!important} body.sp-printing #sp-print{display:block!important} body.sp-printing{background:#fff}}
+</style>
+<script id="sp-js">
+const SP = {parts:[], usage:[], loaded:false, err:null, q:"", mf:"", low:false, busy:false, nextCode:"", sel:new Set(),
+  scan:{mode:"lookup", qty:1, machine:"", sound:true, last:null, recent:[], el:null, q:Promise.resolve()}};
+const spNorm = s => String(s||"").toLowerCase().replace(/[^a-z0-9]/g,"");
+const spMachList = p => String((p&&p.machine)||"").split(/\s*[,;]\s*/).map(s=>s.trim()).filter(Boolean);
+const spForMachine = (p, m) => spMachList(p).some(x=>spNorm(x)===spNorm(m) || spNorm(x)===spNorm(mlabel(m)));
+const spIsLow = p => p.onHand!=null && p.minQty!=null && p.onHand<=p.minQty;
+const spLowList = () => SP.parts.filter(spIsLow);
+const spFmtN = v => v==null ? "—" : String(+(+v).toFixed(2));
+const spClean = v => String(v==null?"":v).replace(/[\u0000-\u001f\u007f]/g,"").trim();
+const spKey = v => spClean(v).toUpperCase();
+const spCodes = p => [p.code].concat(p.altCodes||[]).filter(Boolean);
+const SP_SECTIONS = ["Nip Rollers","Flexo Rollers","Blades & Bearings","Screws","Filters","Misc"];
+const spSecName = p => { const s=String((p&&p.section)||"").trim(); return SP_SECTIONS.find(x=>spNorm(x)===spNorm(s))||"Other"; };
+const spSecIdx = p => { const i=SP_SECTIONS.indexOf(spSecName(p)); return i<0?SP_SECTIONS.length:i; };
+const spEsc = s => String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function spFindCode(code){
+  const k=spKey(code); if(!k) return null;
+  return SP.parts.find(p=>spCodes(p).some(c=>spKey(c)===k)) || null;
+}
+function spCall(fn, ...args){
+  return new Promise((res,rej)=>{ google.script.run.withSuccessHandler(res).withFailureHandler(e=>rej(e instanceof Error?e:new Error(String(e&&e.message||e))))[fn](...args); });
+}
+function spApply(d){ if(d && d.data) d=d.data; if(!d || !Array.isArray(d.parts)) return; SP.parts=d.parts; SP.usage=d.usage||[]; SP.nextCode=d.nextCode||""; SP.loaded=true; SP.err=null;
+  const ids=new Set(SP.parts.map(p=>p.id)); for(const id of [...SP.sel]) if(!ids.has(id)) SP.sel.delete(id); }
+async function spLoad(rerender=true){
+  if (SP.busy) return; SP.busy=true;
+  try{ spApply(await spCall("spList")); }
+  catch(e){ SP.err = /spList/.test(String(e&&e.message||e)) ? "Spare Parts server code isn't installed yet." : "Couldn't load spare parts: "+(e.message||e); }
+  finally{ SP.busy=false; }
+  if (rerender && !document.querySelector(".scrim")) render();
+}
+function spFlash(msg){ S.flash=msg; render(); setTimeout(()=>{ if(S.flash===msg){ S.flash=null; render(); } },8000); }
+function spAllMachines(){
+  const seen={}, out=[];
+  const add=m=>{ const k=spNorm(m); if(k && !seen[k]){ seen[k]=1; out.push(m); } };
+  machines().forEach(m=>add(mlabel(m))); ["Slitter","Poucher"].forEach(add);
+  SP.parts.forEach(p=>spMachList(p).forEach(add));
+  return out;
+}
+function spChip(p){
+  if (p.onHand==null) return h("span",{class:"chip info",text:"Not counted"});
+  if (p.minQty==null) return h("span",{class:"chip info",text:"No min set"});
+  if (p.onHand<=0) return h("span",{class:"chip bad",style:"background:var(--bad);color:#fff",text:"OUT · Low stock"});
+  if (spIsLow(p)) return h("span",{class:"chip bad",text:"Low stock"});
+  return h("span",{class:"chip good",text:"OK"});
+}
+// ---- sound (Web Audio; no files) ----
+let spAudio=null;
+function spBeep(ok){
+  if(!SP.scan.sound) return;
+  try{
+    spAudio=spAudio||new (window.AudioContext||window.webkitAudioContext)();
+    const tones=ok?[[1320,0,.09]]:[[220,0,.16],[180,.2,.22]];
+    for(const [f,t0,d] of tones){ const o=spAudio.createOscillator(), g=spAudio.createGain(); o.type=ok?"sine":"square"; o.frequency.value=f;
+      g.gain.setValueAtTime(.18,spAudio.currentTime+t0); g.gain.exponentialRampToValueAtTime(.001,spAudio.currentTime+t0+d);
+      o.connect(g); g.connect(spAudio.destination); o.start(spAudio.currentTime+t0); o.stop(spAudio.currentTime+t0+d+.02); }
+  }catch(e){}
+}
+// ---- barcodes: QR (embedded qrcode-generator by Kazuhiko Arase, MIT license, http://www.d-project.com/) + Code 128B ----
+var spQRLib=function(){var t=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],f={},c=function(t,r){o=function(t){for(var r=new Array(t),e=0;e<t;e+=1){r[e]=new Array(t);for(var n=0;n<t;n+=1)r[e][n]=null}return r}(i=4*e+17),l(0,0),l(i-7,0),l(0,i-7),s(),h(),d(t,r),e>=7&&v(t),null==a&&(a=p(e,n,u)),w(a,r)},l=function(t,r){for(var e=-1;e<=7;e+=1)if(!(t+e<=-1||i<=t+e))for(var n=-1;n<=7;n+=1)r+n<=-1||i<=r+n||(o[t+e][r+n]=0<=e&&e<=6&&(0==n||6==n)||0<=n&&n<=6&&(0==e||6==e)||2<=e&&e<=4&&2<=n&&n<=4)},h=function(){for(var t=8;t<i-8;t+=1)null==o[t][6]&&(o[t][6]=t%2==0);for(var r=8;r<i-8;r+=1)null==o[6][r]&&(o[6][r]=r%2==0)},s=function(){for(var t=B.getPatternPosition(e),r=0;r<t.length;r+=1)for(var n=0;n<t.length;n+=1){var i=t[r],a=t[n];if(null==o[i][a])for(var u=-2;u<=2;u+=1)for(var f=-2;f<=2;f+=1)o[i+u][a+f]=-2==u||2==u||-2==f||2==f||0==u&&0==f}},v=function(t){for(var r=B.getBCHTypeNumber(e),n=0;n<18;n+=1){var a=!t&&1==(r>>n&1);o[Math.floor(n/3)][n%3+i-8-3]=a}for(n=0;n<18;n+=1){a=!t&&1==(r>>n&1);o[n%3+i-8-3][Math.floor(n/3)]=a}},d=function(t,r){for(var e=n<<3|r,a=B.getBCHTypeInfo(e),u=0;u<15;u+=1){var f=!t&&1==(a>>u&1);u<6?o[u][8]=f:u<8?o[u+1][8]=f:o[i-15+u][8]=f}for(u=0;u<15;u+=1){f=!t&&1==(a>>u&1);u<8?o[8][i-u-1]=f:u<9?o[8][15-u-1+1]=f:o[8][15-u-1]=f}o[i-8][8]=!t},w=function(t,r){for(var e=-1,n=i-1,a=7,u=0,f=B.getMaskFunction(r),c=i-1;c>0;c-=2)for(6==c&&(c-=1);;){for(var g=0;g<2;g+=1)if(null==o[n][c-g]){var l=!1;u<t.length&&(l=1==(t[u]>>>a&1)),f(n,c-g)&&(l=!l),o[n][c-g]=l,-1==(a-=1)&&(u+=1,a=7)}if((n+=e)<0||i<=n){n-=e,e=-e;break}}},p=function(t,r,e){for(var n=A.getRSBlocks(t,r),o=b(),i=0;i<e.length;i+=1){var a=e[i];o.put(a.getMode(),4),o.put(a.getLength(),B.getLengthInBits(a.getMode(),t)),a.write(o)}var u=0;for(i=0;i<n.length;i+=1)u+=n[i].dataCount;if(o.getLengthInBits()>8*u)throw"code length overflow. ("+o.getLengthInBits()+">"+8*u+")";for(o.getLengthInBits()+4<=8*u&&o.put(0,4);o.getLengthInBits()%8!=0;)o.putBit(!1);for(;!(o.getLengthInBits()>=8*u||(o.put(236,8),o.getLengthInBits()>=8*u));)o.put(17,8);return function(t,r){for(var e=0,n=0,o=0,i=new Array(r.length),a=new Array(r.length),u=0;u<r.length;u+=1){var f=r[u].dataCount,c=r[u].totalCount-f;n=Math.max(n,f),o=Math.max(o,c),i[u]=new Array(f);for(var g=0;g<i[u].length;g+=1)i[u][g]=255&t.getBuffer()[g+e];e+=f;var l=B.getErrorCorrectPolynomial(c),h=k(i[u],l.getLength()-1).mod(l);for(a[u]=new Array(l.getLength()-1),g=0;g<a[u].length;g+=1){var s=g+h.getLength()-a[u].length;a[u][g]=s>=0?h.getAt(s):0}}var v=0;for(g=0;g<r.length;g+=1)v+=r[g].totalCount;var d=new Array(v),w=0;for(g=0;g<n;g+=1)for(u=0;u<r.length;u+=1)g<i[u].length&&(d[w]=i[u][g],w+=1);for(g=0;g<o;g+=1)for(u=0;u<r.length;u+=1)g<a[u].length&&(d[w]=a[u][g],w+=1);return d}(o,n)};f.addData=function(t,r){var e=null;switch(r=r||"Byte"){case"Numeric":e=M(t);break;case"Alphanumeric":e=x(t);break;case"Byte":e=m(t);break;case"Kanji":e=L(t);break;default:throw"mode:"+r}u.push(e),a=null},f.isDark=function(t,r){if(t<0||i<=t||r<0||i<=r)throw t+","+r;return o[t][r]},f.getModuleCount=function(){return i},f.make=function(){if(e<1){for(var t=1;t<40;t++){for(var r=A.getRSBlocks(t,n),o=b(),i=0;i<u.length;i++){var a=u[i];o.put(a.getMode(),4),o.put(a.getLength(),B.getLengthInBits(a.getMode(),t)),a.write(o)}var g=0;for(i=0;i<r.length;i++)g+=r[i].dataCount;if(o.getLengthInBits()<=8*g)break}e=t}c(!1,function(){for(var t=0,r=0,e=0;e<8;e+=1){c(!0,e);var n=B.getLostPoint(f);(0==e||t>n)&&(t=n,r=e)}return r}())},f.createTableTag=function(t,r){t=t||2;var e="";e+='<table style="',e+=" border-width: 0px; border-style: none;",e+=" border-collapse: collapse;",e+=" padding: 0px; margin: "+(r=void 0===r?4*t:r)+"px;",e+='">',e+="<tbody>";for(var n=0;n<f.getModuleCount();n+=1){e+="<tr>";for(var o=0;o<f.getModuleCount();o+=1)e+='<td style="',e+=" border-width: 0px; border-style: none;",e+=" border-collapse: collapse;",e+=" padding: 0px; margin: 0px;",e+=" width: "+t+"px;",e+=" height: "+t+"px;",e+=" background-color: ",e+=f.isDark(n,o)?"#000000":"#ffffff",e+=";",e+='"/>';e+="</tr>"}return e+="</tbody>",e+="</table>"},f.createSvgTag=function(t,r,e,n){var o={};"object"==typeof arguments[0]&&(t=(o=arguments[0]).cellSize,r=o.margin,e=o.alt,n=o.title),t=t||2,r=void 0===r?4*t:r,(e="string"==typeof e?{text:e}:e||{}).text=e.text||null,e.id=e.text?e.id||"qrcode-description":null,(n="string"==typeof n?{text:n}:n||{}).text=n.text||null,n.id=n.text?n.id||"qrcode-title":null;var i,a,u,c,g=f.getModuleCount()*t+2*r,l="";for(c="l"+t+",0 0,"+t+" -"+t+",0 0,-"+t+"z ",l+='<svg version="1.1" xmlns="http://www.w3.org/2000/svg"',l+=o.scalable?"":' width="'+g+'px" height="'+g+'px"',l+=' viewBox="0 0 '+g+" "+g+'" ',l+=' preserveAspectRatio="xMinYMin meet"',l+=n.text||e.text?' role="img" aria-labelledby="'+y([n.id,e.id].join(" ").trim())+'"':"",l+=">",l+=n.text?'<title id="'+y(n.id)+'">'+y(n.text)+"</title>":"",l+=e.text?'<description id="'+y(e.id)+'">'+y(e.text)+"</description>":"",l+='<rect width="100%" height="100%" fill="white" cx="0" cy="0"/>',l+='<path d="',a=0;a<f.getModuleCount();a+=1)for(u=a*t+r,i=0;i<f.getModuleCount();i+=1)f.isDark(a,i)&&(l+="M"+(i*t+r)+","+u+c);return l+='" stroke="transparent" fill="black"/>',l+="</svg>"},f.createDataURL=function(t,r){t=t||2,r=void 0===r?4*t:r;var e=f.getModuleCount()*t+2*r,n=r,o=e-r;return I(e,e,function(r,e){if(n<=r&&r<o&&n<=e&&e<o){var i=Math.floor((r-n)/t),a=Math.floor((e-n)/t);return f.isDark(a,i)?0:1}return 1})},f.createImgTag=function(t,r,e){t=t||2,r=void 0===r?4*t:r;var n=f.getModuleCount()*t+2*r,o="";return o+="<img",o+=' src="',o+=f.createDataURL(t,r),o+='"',o+=' width="',o+=n,o+='"',o+=' height="',o+=n,o+='"',e&&(o+=' alt="',o+=y(e),o+='"'),o+="/>"};var y=function(t){for(var r="",e=0;e<t.length;e+=1){var n=t.charAt(e);switch(n){case"<":r+="&lt;";break;case">":r+="&gt;";break;case"&":r+="&amp;";break;case'"':r+="&quot;";break;default:r+=n}}return r};return f.createASCII=function(t,r){if((t=t||1)<2)return function(t){t=void 0===t?2:t;var r,e,n,o,i,a=1*f.getModuleCount()+2*t,u=t,c=a-t,g={"██":"█","█ ":"▀"," █":"▄","  ":" "},l={"██":"▀","█ ":"▀"," █":" ","  ":" "},h="";for(r=0;r<a;r+=2){for(n=Math.floor((r-u)/1),o=Math.floor((r+1-u)/1),e=0;e<a;e+=1)i="█",u<=e&&e<c&&u<=r&&r<c&&f.isDark(n,Math.floor((e-u)/1))&&(i=" "),u<=e&&e<c&&u<=r+1&&r+1<c&&f.isDark(o,Math.floor((e-u)/1))?i+=" ":i+="█",h+=t<1&&r+1>=c?l[i]:g[i];h+="\n"}return a%2&&t>0?h.substring(0,h.length-a-1)+Array(a+1).join("▀"):h.substring(0,h.length-1)}(r);t-=1,r=void 0===r?2*t:r;var e,n,o,i,a=f.getModuleCount()*t+2*r,u=r,c=a-r,g=Array(t+1).join("██"),l=Array(t+1).join("  "),h="",s="";for(e=0;e<a;e+=1){for(o=Math.floor((e-u)/t),s="",n=0;n<a;n+=1)i=1,u<=n&&n<c&&u<=e&&e<c&&f.isDark(o,Math.floor((n-u)/t))&&(i=0),s+=i?g:l;for(o=0;o<t;o+=1)h+=s+"\n"}return h.substring(0,h.length-1)},f.renderTo2dContext=function(t,r){r=r||2;for(var e=f.getModuleCount(),n=0;n<e;n++)for(var o=0;o<e;o++)t.fillStyle=f.isDark(n,o)?"black":"white",t.fillRect(o*r,n*r,r,r)},f};t.stringToBytes=(t.stringToBytesFuncs={default:function(t){for(var r=[],e=0;e<t.length;e+=1){var n=t.charCodeAt(e);r.push(255&n)}return r}}).default,t.createStringToBytes=function(t,r){var e=function(){for(var e=S(t),n=function(){var t=e.read();if(-1==t)throw"eof";return t},o=0,i={};;){var a=e.read();if(-1==a)break;var u=n(),f=n()<<8|n();i[String.fromCharCode(a<<8|u)]=f,o+=1}if(o!=r)throw o+" != "+r;return i}(),n="?".charCodeAt(0);return function(t){for(var r=[],o=0;o<t.length;o+=1){var i=t.charCodeAt(o);if(i<128)r.push(i);else{var a=e[t.charAt(o)];"number"==typeof a?(255&a)==a?r.push(a):(r.push(a>>>8),r.push(255&a)):r.push(n)}}return r}};var r,e,n,o,i,a=1,u=2,f=4,c=8,g={L:1,M:0,Q:3,H:2},l=0,h=1,s=2,v=3,d=4,w=5,p=6,y=7,B=(r=[[],[6,18],[6,22],[6,26],[6,30],[6,34],[6,22,38],[6,24,42],[6,26,46],[6,28,50],[6,30,54],[6,32,58],[6,34,62],[6,26,46,66],[6,26,48,70],[6,26,50,74],[6,30,54,78],[6,30,56,82],[6,30,58,86],[6,34,62,90],[6,28,50,72,94],[6,26,50,74,98],[6,30,54,78,102],[6,28,54,80,106],[6,32,58,84,110],[6,30,58,86,114],[6,34,62,90,118],[6,26,50,74,98,122],[6,30,54,78,102,126],[6,26,52,78,104,130],[6,30,56,82,108,134],[6,34,60,86,112,138],[6,30,58,86,114,142],[6,34,62,90,118,146],[6,30,54,78,102,126,150],[6,24,50,76,102,128,154],[6,28,54,80,106,132,158],[6,32,58,84,110,136,162],[6,26,54,82,110,138,166],[6,30,58,86,114,142,170]],e=1335,n=7973,i=function(t){for(var r=0;0!=t;)r+=1,t>>>=1;return r},(o={}).getBCHTypeInfo=function(t){for(var r=t<<10;i(r)-i(e)>=0;)r^=e<<i(r)-i(e);return 21522^(t<<10|r)},o.getBCHTypeNumber=function(t){for(var r=t<<12;i(r)-i(n)>=0;)r^=n<<i(r)-i(n);return t<<12|r},o.getPatternPosition=function(t){return r[t-1]},o.getMaskFunction=function(t){switch(t){case l:return function(t,r){return(t+r)%2==0};case h:return function(t,r){return t%2==0};case s:return function(t,r){return r%3==0};case v:return function(t,r){return(t+r)%3==0};case d:return function(t,r){return(Math.floor(t/2)+Math.floor(r/3))%2==0};case w:return function(t,r){return t*r%2+t*r%3==0};case p:return function(t,r){return(t*r%2+t*r%3)%2==0};case y:return function(t,r){return(t*r%3+(t+r)%2)%2==0};default:throw"bad maskPattern:"+t}},o.getErrorCorrectPolynomial=function(t){for(var r=k([1],0),e=0;e<t;e+=1)r=r.multiply(k([1,C.gexp(e)],0));return r},o.getLengthInBits=function(t,r){if(1<=r&&r<10)switch(t){case a:return 10;case u:return 9;case f:case c:return 8;default:throw"mode:"+t}else if(r<27)switch(t){case a:return 12;case u:return 11;case f:return 16;case c:return 10;default:throw"mode:"+t}else{if(!(r<41))throw"type:"+r;switch(t){case a:return 14;case u:return 13;case f:return 16;case c:return 12;default:throw"mode:"+t}}},o.getLostPoint=function(t){for(var r=t.getModuleCount(),e=0,n=0;n<r;n+=1)for(var o=0;o<r;o+=1){for(var i=0,a=t.isDark(n,o),u=-1;u<=1;u+=1)if(!(n+u<0||r<=n+u))for(var f=-1;f<=1;f+=1)o+f<0||r<=o+f||0==u&&0==f||a==t.isDark(n+u,o+f)&&(i+=1);i>5&&(e+=3+i-5)}for(n=0;n<r-1;n+=1)for(o=0;o<r-1;o+=1){var c=0;t.isDark(n,o)&&(c+=1),t.isDark(n+1,o)&&(c+=1),t.isDark(n,o+1)&&(c+=1),t.isDark(n+1,o+1)&&(c+=1),0!=c&&4!=c||(e+=3)}for(n=0;n<r;n+=1)for(o=0;o<r-6;o+=1)t.isDark(n,o)&&!t.isDark(n,o+1)&&t.isDark(n,o+2)&&t.isDark(n,o+3)&&t.isDark(n,o+4)&&!t.isDark(n,o+5)&&t.isDark(n,o+6)&&(e+=40);for(o=0;o<r;o+=1)for(n=0;n<r-6;n+=1)t.isDark(n,o)&&!t.isDark(n+1,o)&&t.isDark(n+2,o)&&t.isDark(n+3,o)&&t.isDark(n+4,o)&&!t.isDark(n+5,o)&&t.isDark(n+6,o)&&(e+=40);var g=0;for(o=0;o<r;o+=1)for(n=0;n<r;n+=1)t.isDark(n,o)&&(g+=1);return e+=Math.abs(100*g/r/r-50)/5*10},o),C=function(){for(var t=new Array(256),r=new Array(256),e=0;e<8;e+=1)t[e]=1<<e;for(e=8;e<256;e+=1)t[e]=t[e-4]^t[e-5]^t[e-6]^t[e-8];for(e=0;e<255;e+=1)r[t[e]]=e;var n={glog:function(t){if(t<1)throw"glog("+t+")";return r[t]},gexp:function(r){for(;r<0;)r+=255;for(;r>=256;)r-=255;return t[r]}};return n}();function k(t,r){if(void 0===t.length)throw t.length+"/"+r;var e=function(){for(var e=0;e<t.length&&0==t[e];)e+=1;for(var n=new Array(t.length-e+r),o=0;o<t.length-e;o+=1)n[o]=t[o+e];return n}(),n={getAt:function(t){return e[t]},getLength:function(){return e.length},multiply:function(t){for(var r=new Array(n.getLength()+t.getLength()-1),e=0;e<n.getLength();e+=1)for(var o=0;o<t.getLength();o+=1)r[e+o]^=C.gexp(C.glog(n.getAt(e))+C.glog(t.getAt(o)));return k(r,0)},mod:function(t){if(n.getLength()-t.getLength()<0)return n;for(var r=C.glog(n.getAt(0))-C.glog(t.getAt(0)),e=new Array(n.getLength()),o=0;o<n.getLength();o+=1)e[o]=n.getAt(o);for(o=0;o<t.getLength();o+=1)e[o]^=C.gexp(C.glog(t.getAt(o))+r);return k(e,0).mod(t)}};return n}var A=function(){var t=[[1,26,19],[1,26,16],[1,26,13],[1,26,9],[1,44,34],[1,44,28],[1,44,22],[1,44,16],[1,70,55],[1,70,44],[2,35,17],[2,35,13],[1,100,80],[2,50,32],[2,50,24],[4,25,9],[1,134,108],[2,67,43],[2,33,15,2,34,16],[2,33,11,2,34,12],[2,86,68],[4,43,27],[4,43,19],[4,43,15],[2,98,78],[4,49,31],[2,32,14,4,33,15],[4,39,13,1,40,14],[2,121,97],[2,60,38,2,61,39],[4,40,18,2,41,19],[4,40,14,2,41,15],[2,146,116],[3,58,36,2,59,37],[4,36,16,4,37,17],[4,36,12,4,37,13],[2,86,68,2,87,69],[4,69,43,1,70,44],[6,43,19,2,44,20],[6,43,15,2,44,16],[4,101,81],[1,80,50,4,81,51],[4,50,22,4,51,23],[3,36,12,8,37,13],[2,116,92,2,117,93],[6,58,36,2,59,37],[4,46,20,6,47,21],[7,42,14,4,43,15],[4,133,107],[8,59,37,1,60,38],[8,44,20,4,45,21],[12,33,11,4,34,12],[3,145,115,1,146,116],[4,64,40,5,65,41],[11,36,16,5,37,17],[11,36,12,5,37,13],[5,109,87,1,110,88],[5,65,41,5,66,42],[5,54,24,7,55,25],[11,36,12,7,37,13],[5,122,98,1,123,99],[7,73,45,3,74,46],[15,43,19,2,44,20],[3,45,15,13,46,16],[1,135,107,5,136,108],[10,74,46,1,75,47],[1,50,22,15,51,23],[2,42,14,17,43,15],[5,150,120,1,151,121],[9,69,43,4,70,44],[17,50,22,1,51,23],[2,42,14,19,43,15],[3,141,113,4,142,114],[3,70,44,11,71,45],[17,47,21,4,48,22],[9,39,13,16,40,14],[3,135,107,5,136,108],[3,67,41,13,68,42],[15,54,24,5,55,25],[15,43,15,10,44,16],[4,144,116,4,145,117],[17,68,42],[17,50,22,6,51,23],[19,46,16,6,47,17],[2,139,111,7,140,112],[17,74,46],[7,54,24,16,55,25],[34,37,13],[4,151,121,5,152,122],[4,75,47,14,76,48],[11,54,24,14,55,25],[16,45,15,14,46,16],[6,147,117,4,148,118],[6,73,45,14,74,46],[11,54,24,16,55,25],[30,46,16,2,47,17],[8,132,106,4,133,107],[8,75,47,13,76,48],[7,54,24,22,55,25],[22,45,15,13,46,16],[10,142,114,2,143,115],[19,74,46,4,75,47],[28,50,22,6,51,23],[33,46,16,4,47,17],[8,152,122,4,153,123],[22,73,45,3,74,46],[8,53,23,26,54,24],[12,45,15,28,46,16],[3,147,117,10,148,118],[3,73,45,23,74,46],[4,54,24,31,55,25],[11,45,15,31,46,16],[7,146,116,7,147,117],[21,73,45,7,74,46],[1,53,23,37,54,24],[19,45,15,26,46,16],[5,145,115,10,146,116],[19,75,47,10,76,48],[15,54,24,25,55,25],[23,45,15,25,46,16],[13,145,115,3,146,116],[2,74,46,29,75,47],[42,54,24,1,55,25],[23,45,15,28,46,16],[17,145,115],[10,74,46,23,75,47],[10,54,24,35,55,25],[19,45,15,35,46,16],[17,145,115,1,146,116],[14,74,46,21,75,47],[29,54,24,19,55,25],[11,45,15,46,46,16],[13,145,115,6,146,116],[14,74,46,23,75,47],[44,54,24,7,55,25],[59,46,16,1,47,17],[12,151,121,7,152,122],[12,75,47,26,76,48],[39,54,24,14,55,25],[22,45,15,41,46,16],[6,151,121,14,152,122],[6,75,47,34,76,48],[46,54,24,10,55,25],[2,45,15,64,46,16],[17,152,122,4,153,123],[29,74,46,14,75,47],[49,54,24,10,55,25],[24,45,15,46,46,16],[4,152,122,18,153,123],[13,74,46,32,75,47],[48,54,24,14,55,25],[42,45,15,32,46,16],[20,147,117,4,148,118],[40,75,47,7,76,48],[43,54,24,22,55,25],[10,45,15,67,46,16],[19,148,118,6,149,119],[18,75,47,31,76,48],[34,54,24,34,55,25],[20,45,15,61,46,16]],r=function(t,r){var e={};return e.totalCount=t,e.dataCount=r,e},e={};return e.getRSBlocks=function(e,n){var o=function(r,e){switch(e){case g.L:return t[4*(r-1)+0];case g.M:return t[4*(r-1)+1];case g.Q:return t[4*(r-1)+2];case g.H:return t[4*(r-1)+3];default:return}}(e,n);if(void 0===o)throw"bad rs block @ typeNumber:"+e+"/errorCorrectionLevel:"+n;for(var i=o.length/3,a=[],u=0;u<i;u+=1)for(var f=o[3*u+0],c=o[3*u+1],l=o[3*u+2],h=0;h<f;h+=1)a.push(r(c,l));return a},e}(),b=function(){var t=[],r=0,e={getBuffer:function(){return t},getAt:function(r){var e=Math.floor(r/8);return 1==(t[e]>>>7-r%8&1)},put:function(t,r){for(var n=0;n<r;n+=1)e.putBit(1==(t>>>r-n-1&1))},getLengthInBits:function(){return r},putBit:function(e){var n=Math.floor(r/8);t.length<=n&&t.push(0),e&&(t[n]|=128>>>r%8),r+=1}};return e},M=function(t){var r=a,e=t,n={getMode:function(){return r},getLength:function(t){return e.length},write:function(t){for(var r=e,n=0;n+2<r.length;)t.put(o(r.substring(n,n+3)),10),n+=3;n<r.length&&(r.length-n==1?t.put(o(r.substring(n,n+1)),4):r.length-n==2&&t.put(o(r.substring(n,n+2)),7))}},o=function(t){for(var r=0,e=0;e<t.length;e+=1)r=10*r+i(t.charAt(e));return r},i=function(t){if("0"<=t&&t<="9")return t.charCodeAt(0)-"0".charCodeAt(0);throw"illegal char :"+t};return n},x=function(t){var r=u,e=t,n={getMode:function(){return r},getLength:function(t){return e.length},write:function(t){for(var r=e,n=0;n+1<r.length;)t.put(45*o(r.charAt(n))+o(r.charAt(n+1)),11),n+=2;n<r.length&&t.put(o(r.charAt(n)),6)}},o=function(t){if("0"<=t&&t<="9")return t.charCodeAt(0)-"0".charCodeAt(0);if("A"<=t&&t<="Z")return t.charCodeAt(0)-"A".charCodeAt(0)+10;switch(t){case" ":return 36;case"$":return 37;case"%":return 38;case"*":return 39;case"+":return 40;case"-":return 41;case".":return 42;case"/":return 43;case":":return 44;default:throw"illegal char :"+t}};return n},m=function(r){var e=f,n=t.stringToBytes(r),o={getMode:function(){return e},getLength:function(t){return n.length},write:function(t){for(var r=0;r<n.length;r+=1)t.put(n[r],8)}};return o},L=function(r){var e=c,n=t.stringToBytesFuncs.SJIS;if(!n)throw"sjis not supported.";!function(){var t=n("友");if(2!=t.length||38726!=(t[0]<<8|t[1]))throw"sjis not supported."}();var o=n(r),i={getMode:function(){return e},getLength:function(t){return~~(o.length/2)},write:function(t){for(var r=o,e=0;e+1<r.length;){var n=(255&r[e])<<8|255&r[e+1];if(33088<=n&&n<=40956)n-=33088;else{if(!(57408<=n&&n<=60351))throw"illegal char at "+(e+1)+"/"+n;n-=49472}n=192*(n>>>8&255)+(255&n),t.put(n,13),e+=2}if(e<r.length)throw"illegal char at "+(e+1)}};return i},D=function(){var t=[],r={writeByte:function(r){t.push(255&r)},writeShort:function(t){r.writeByte(t),r.writeByte(t>>>8)},writeBytes:function(t,e,n){e=e||0,n=n||t.length;for(var o=0;o<n;o+=1)r.writeByte(t[o+e])},writeString:function(t){for(var e=0;e<t.length;e+=1)r.writeByte(t.charCodeAt(e))},toByteArray:function(){return t},toString:function(){var r="";r+="[";for(var e=0;e<t.length;e+=1)e>0&&(r+=","),r+=t[e];return r+="]"}};return r},S=function(t){var r=t,e=0,n=0,o=0,i={read:function(){for(;o<8;){if(e>=r.length){if(0==o)return-1;throw"unexpected end of file./"+o}var t=r.charAt(e);if(e+=1,"="==t)return o=0,-1;t.match(/^\s$/)||(n=n<<6|a(t.charCodeAt(0)),o+=6)}var i=n>>>o-8&255;return o-=8,i}},a=function(t){if(65<=t&&t<=90)return t-65;if(97<=t&&t<=122)return t-97+26;if(48<=t&&t<=57)return t-48+52;if(43==t)return 62;if(47==t)return 63;throw"c:"+t};return i},I=function(t,r,e){for(var n=function(t,r){var e=t,n=r,o=new Array(t*r),i={setPixel:function(t,r,n){o[r*e+t]=n},write:function(t){t.writeString("GIF87a"),t.writeShort(e),t.writeShort(n),t.writeByte(128),t.writeByte(0),t.writeByte(0),t.writeByte(0),t.writeByte(0),t.writeByte(0),t.writeByte(255),t.writeByte(255),t.writeByte(255),t.writeString(","),t.writeShort(0),t.writeShort(0),t.writeShort(e),t.writeShort(n),t.writeByte(0);var r=a(2);t.writeByte(2);for(var o=0;r.length-o>255;)t.writeByte(255),t.writeBytes(r,o,255),o+=255;t.writeByte(r.length-o),t.writeBytes(r,o,r.length-o),t.writeByte(0),t.writeString(";")}},a=function(t){for(var r=1<<t,e=1+(1<<t),n=t+1,i=u(),a=0;a<r;a+=1)i.add(String.fromCharCode(a));i.add(String.fromCharCode(r)),i.add(String.fromCharCode(e));var f,c,g,l=D(),h=(f=l,c=0,g=0,{write:function(t,r){if(t>>>r!=0)throw"length over";for(;c+r>=8;)f.writeByte(255&(t<<c|g)),r-=8-c,t>>>=8-c,g=0,c=0;g|=t<<c,c+=r},flush:function(){c>0&&f.writeByte(g)}});h.write(r,n);var s=0,v=String.fromCharCode(o[s]);for(s+=1;s<o.length;){var d=String.fromCharCode(o[s]);s+=1,i.contains(v+d)?v+=d:(h.write(i.indexOf(v),n),i.size()<4095&&(i.size()==1<<n&&(n+=1),i.add(v+d)),v=d)}return h.write(i.indexOf(v),n),h.write(e,n),h.flush(),l.toByteArray()},u=function(){var t={},r=0,e={add:function(n){if(e.contains(n))throw"dup key:"+n;t[n]=r,r+=1},size:function(){return r},indexOf:function(r){return t[r]},contains:function(r){return void 0!==t[r]}};return e};return i}(t,r),o=0;o<r;o+=1)for(var i=0;i<t;i+=1)n.setPixel(i,o,e(i,o));var a=D();n.write(a);for(var u=function(){var t=0,r=0,e=0,n="",o={},i=function(t){n+=String.fromCharCode(a(63&t))},a=function(t){if(t<0);else{if(t<26)return 65+t;if(t<52)return t-26+97;if(t<62)return t-52+48;if(62==t)return 43;if(63==t)return 47}throw"n:"+t};return o.writeByte=function(n){for(t=t<<8|255&n,r+=8,e+=1;r>=6;)i(t>>>r-6),r-=6},o.flush=function(){if(r>0&&(i(t<<6-r),t=0,r=0),e%3!=0)for(var o=3-e%3,a=0;a<o;a+=1)n+="="},o.toString=function(){return n},o}(),f=a.toByteArray(),c=0;c<f.length;c+=1)u.writeByte(f[c]);return u.flush(),"data:image/gif;base64,"+u};return t}();return t.stringToBytesFuncs["UTF-8"]=function(t){return function(t){for(var r=[],e=0;e<t.length;e++){var n=t.charCodeAt(e);n<128?r.push(n):n<2048?r.push(192|n>>6,128|63&n):n<55296||n>=57344?r.push(224|n>>12,128|n>>6&63,128|63&n):(e++,n=65536+((1023&n)<<10|1023&t.charCodeAt(e)),r.push(240|n>>18,128|n>>12&63,128|n>>6&63,128|63&n))}return r}(t)},t}();
+function spQrSvg(text, sizeCss){
+  const qr=spQRLib(0,"M"); qr.addData(String(text)); qr.make();
+  const n=qr.getModuleCount(), qz=2, N=n+qz*2; let d="";
+  for(let r=0;r<n;r++) for(let c=0;c<n;c++) if(qr.isDark(r,c)) d+=`M${c+qz} ${r+qz}h1v1h-1z`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${N} ${N}" style="width:${sizeCss};height:${sizeCss};display:block" shape-rendering="crispEdges"><rect width="${N}" height="${N}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+}
+const SP_C128="212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 114131 311141 411131 211412 211214 211232 2331112".split(" ");
+/** Code 128 (set B) as a 1/0 module string: start B, data, mod-103 check, stop. Printable ASCII only. */
+function spC128Bits(text){
+  const s=String(text), vals=[104];
+  for(const ch of s){ const c=ch.charCodeAt(0); if(c<32||c>126) throw new Error("Code 128 labels only take plain letters, digits and symbols: "+s); vals.push(c-32); }
+  let sum=104; for(let i=1;i<vals.length;i++) sum+=vals[i]*i; vals.push(sum%103); vals.push(106);
+  let bits=""; for(const v of vals){ const w=SP_C128[v]; for(let i=0;i<w.length;i++) bits+=(i%2?"0":"1").repeat(+w[i]); }
+  return bits;
+}
+function spC128Svg(text, wCss, hCss){
+  const bits=spC128Bits(text), qz=10, N=bits.length+qz*2; let d="";
+  for(let i=0;i<bits.length;){ if(bits[i]==="1"){ let j=i; while(bits[j]==="1") j++; d+=`M${i+qz} 0h${j-i}v10h-${j-i}z`; i=j; } else i++; }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${N} 10" preserveAspectRatio="none" style="width:${wCss};height:${hCss};display:block" shape-rendering="crispEdges"><rect width="${N}" height="10" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+}
+// ---- scan panel (one persistent element, so a 60-second refresh never eats a half-typed scan) ----
+const SP_MODES={lookup:"Look up (then choose)", use:"Rapid: Use 1 each scan", receive:"Rapid: Receive each scan"};
+function spScanPanel(){
+  const sc=SP.scan;
+  if(!sc.el){
+    const inp=h("input",{id:"sp-scan",type:"text",autocomplete:"off",autocapitalize:"off",spellcheck:"false",placeholder:"Scan a label — or type a code and press Enter"});
+    const mode=h("select",{id:"sp-scan-mode",title:"What a scan does"}, ...Object.entries(SP_MODES).map(([k,v])=>h("option",{value:k},v)));
+    const qty=h("input",{id:"sp-scan-qty",type:"number",min:1,step:"any",value:1,title:"Quantity per scan",style:"width:70px"});
+    const mach=h("select",{id:"sp-scan-mach",title:"Machine the parts are for (optional)"});
+    const snd=h("input",{type:"checkbox",checked:sc.sound});
+    inp.addEventListener("keydown",e=>{ if(e.key==="Enter"){ e.preventDefault(); const v=inp.value; inp.value=""; spOnScan(v); } });
+    inp.addEventListener("blur",()=>setTimeout(spScanFocusIfIdle,250));
+    mode.addEventListener("change",()=>{ sc.mode=mode.value; spScanPaint(); spScanFocus(); });
+    qty.addEventListener("change",()=>{ const n=+qty.value; sc.qty=n>0?n:1; qty.value=sc.qty; spScanPaint(); });
+    mach.addEventListener("change",()=>{ sc.machine=mach.value; spScanFocus(); });
+    snd.addEventListener("change",()=>{ sc.sound=snd.checked; spScanFocus(); });
+    sc.el=h("section",{class:"card sp-scan",id:"sp-scan-card"},
+      h("div",{style:"display:flex;align-items:center;gap:10px;margin-bottom:8px"}, h("h2",{style:"margin:0;flex:1",text:"Scan"}),
+        h("span",{class:"faint",style:"font-size:12px",id:"sp-scan-hint"})),
+      h("div",{class:"sp-bar"}, inp, mode, h("label",{class:"opt"},"Qty",qty), mach, h("label",{class:"opt",title:"Beep on each scan"}, snd, "Sound")),
+      h("div",{id:"sp-scan-res"}), h("div",{class:"sp-recent",id:"sp-scan-recent"}));
+  }
+  spScanPaint();
+  return sc.el;
+}
+function spScanPaint(){
+  const sc=SP.scan, el=sc.el; if(!el) return;
+  const mach=el.querySelector("#sp-scan-mach"), cur=sc.machine;
+  mach.replaceChildren(h("option",{value:""},"Machine (optional)"), ...spAllMachines().map(m=>h("option",{value:m,selected:spNorm(m)===spNorm(cur)},m)));
+  mach.value=cur && [...mach.options].some(o=>o.value===cur)?cur:"";
+  el.querySelector("#sp-scan-mode").value=sc.mode; el.querySelector("#sp-scan-qty").value=sc.qty;
+  el.classList.toggle("rapid", sc.mode!=="lookup");
+  const mode=SP_MODES[sc.mode].replace(/ 1 each/," "+spFmtN(sc.qty)+" each");
+  el.querySelector("#sp-scan-mode").options[1].text=`Rapid: Use ${spFmtN(sc.qty)} each scan`;
+  el.querySelector("#sp-scan-hint").textContent = sc.mode==="lookup" ? "Scan shows the part — then tap Use or Receive." : `${mode} — every scan changes stock right away.`;
+  const res=el.querySelector("#sp-scan-res"); res.replaceChildren(spScanResult());
+  const rc=el.querySelector("#sp-scan-recent"); rc.replaceChildren(...(sc.recent.length?[h("span",{text:"This session:"})]:[]),
+    ...sc.recent.slice(0,8).map(r=>h("span",null, h("b",{text:r.verb}), ` ${r.name} `, h("span",{class:"sp-code",text:r.code}), ` · ${r.time}`)));
+}
+function spScanResult(){
+  const L=SP.scan.last;
+  if(!L) return h("div",{class:"faint",style:"font-size:13px;margin-top:8px",text:SP.loaded?"Ready. Click here once if the box isn't highlighted, then scan.":"Loading parts…"});
+  if(L.kind==="busy") return h("div",{class:"sp-res",text:`Working on ${L.code}…`});
+  if(L.kind==="error") return h("div",{class:"sp-res bad"}, h("div",{class:"msg",text:L.msg}));
+  if(L.kind==="unknown"){
+    const pick=h("select",null, h("option",{value:""},"— add this code to an existing part —"), ...spSorted(SP.parts).map(p=>h("option",{value:p.id},`${p.part}${p.code?` (${p.code})`:""}`)));
+    const addBtn=h("button",{class:"btn",text:"Add code to part",onclick:async ev=>{
+      if(!pick.value){ pick.focus(); return; } ev.target.disabled=true;
+      try{ spApply(await spCall("spAddAltCode", pick.value, L.code, S.me||"")); const p=spFindCode(L.code); SP.scan.last={kind:"found",id:p?p.id:pick.value,code:L.code,msg:`Code ${L.code} now scans as this part.`}; spBeep(true); spRefreshParts(); }
+      catch(e){ SP.scan.last={kind:"error",msg:"Couldn't add the code: "+(e.message||e)}; spBeep(false); spScanPaint(); }
+      spScanFocus(); }});
+    return h("div",{class:"sp-res bad"},
+      h("div",{class:"msg"}, "No part has code ", h("span",{class:"sp-code",text:L.code})),
+      h("div",{class:"faint",style:"font-size:13px",text:"If it's a manufacturer barcode, create the part with this code or attach the code to a part you already have."}),
+      h("div",{class:"btns"}, h("button",{class:"btn primary",text:"+ New part with this code",onclick:()=>spOpenEdit(null,"",{code:L.code, via:"scan"})}), pick, addBtn));
+  }
+  const p=SP.parts.find(x=>x.id===L.id);
+  if(!p) return h("div",{class:"sp-res bad"}, h("div",{class:"msg",text:"That part was removed."}));
+  const q=SP.scan.qty, cls=L.kind==="done"?"ok":L.kind==="short"?"warn":"";
+  return h("div",{class:"sp-res "+cls},
+    L.msg?h("div",{class:"msg",text:L.msg}):null,
+    h("div",{class:"nm",text:p.part}),
+    h("div",{class:"muted",style:"font-size:13px;margin-top:2px"}, h("span",{class:"sp-code",text:p.code||"(no code)"}), ` · ${p.machine||"—"}${p.location?` · ${p.location}`:""}${p.partNo?` · #${p.partNo}`:""}`),
+    h("div",{style:"margin-top:6px;display:flex;gap:10px;align-items:center"}, h("span",{style:"font-size:20px;font-weight:700",text:spFmtN(p.onHand)}), h("span",{class:"muted",text:`on hand · min ${spFmtN(p.minQty)}`}), spChip(p)),
+    h("div",{class:"btns"},
+      L.kind==="short"?h("button",{class:"btn primary",text:`Use ${spFmtN(L.qty)} anyway`,onclick:()=>spScanApply(p,"use",L.qty,true)}):null,
+      h("button",{class:"btn"+(L.kind==="short"?"":" primary"),text:`Use ${spFmtN(q)}`,onclick:()=>spScanApply(p,"use",q,false)}),
+      h("button",{class:"btn",text:`Receive ${spFmtN(q)}`,onclick:()=>spScanApply(p,"receive",q,false)}),
+      h("button",{class:"btn",text:"Set count…",onclick:()=>spOpenAdjust(p,"set")}),
+      h("button",{class:"btn",text:"Edit",onclick:()=>spOpenEdit(p)}),
+      h("button",{class:"btn",text:"Print label",onclick:()=>spOpenLabels([p])})));
+}
+function spScanFlash(ok){ const el=SP.scan.el; if(!el) return; el.classList.remove("ok","bad"); el.classList.add(ok?"ok":"bad"); setTimeout(()=>el.classList.remove(ok?"ok":"bad"),700); spBeep(ok); }
+function spScanFocus(){ const i=SP.scan.el&&SP.scan.el.querySelector("#sp-scan"); if(i && i.isConnected && !document.querySelector(".scrim")) i.focus(); }
+function spScanFocusIfIdle(){
+  if(route()!=="parts" || document.querySelector(".scrim")) return;
+  const ae=document.activeElement;
+  if(!ae || ae===document.body || ae.tagName==="BUTTON" || ae.tagName==="A" || (ae.tagName==="INPUT" && ae.type==="checkbox" && !ae.closest(".sp-scan"))) spScanFocus();
+}
+function spRefreshParts(){ if(route()==="parts" && !document.querySelector(".scrim")) render(); else spScanPaint(); }
+/** Called with the raw text of one scan (scanner types it + Enter). Scans are handled one at a time, in order. */
+function spOnScan(raw){
+  const code=spClean(raw); if(!code) return;
+  SP.scan.q=SP.scan.q.then(()=>spHandleScan(code)).catch(e=>console.warn("scan:",e));
+  return SP.scan.q;
+}
+async function spHandleScan(code){
+  const sc=SP.scan;
+  if(!SP.loaded){ sc.last={kind:"error",msg:SP.err||"Parts are still loading — scan again in a moment."}; spScanFlash(false); spScanPaint(); return; }
+  const p=spFindCode(code);
+  if(!p){ sc.last={kind:"unknown",code}; spScanFlash(false); spRefreshParts(); return; }
+  if(sc.mode==="lookup"){ sc.last={kind:"found",id:p.id,code}; spScanFlash(true); spRefreshParts(); return; }
+  await spScanApply(p, sc.mode, sc.qty, false, code);
+}
+async function spScanApply(p, type, qty, confirmed, code){
+  const sc=SP.scan, m=sc.machine;
+  sc.last={kind:"busy",code:p.code||code||p.part}; spScanPaint();
+  try{
+    const res=await spCall("spAdjust", p.id, type, qty, {note:"", issue:m?{id:"",title:"",machine:m}:null, by:S.me||"", confirmShort:!!confirmed, via:"scan"});
+    if(res && res.needConfirm){ const s=res.shortages[0]; sc.last={kind:"short",id:p.id,qty,msg:`Not enough on hand: using ${spFmtN(s.qty)}, only ${spFmtN(s.onHand)} left. Nothing was taken off yet.`}; spScanFlash(false); spScanPaint(); return; }
+    spApply(res);
+    const verb=type==="use"?`Used ${spFmtN(qty)}`:`Received ${spFmtN(qty)}`;
+    sc.last={kind:"done",id:p.id,msg:`${verb} · on hand ${spFmtN(res.before)} → ${spFmtN(res.after)}${res.warnings&&res.warnings.length?" · "+res.warnings.join(" "):""}`};
+    sc.recent.unshift({verb, name:p.part, code:p.code||"", time:new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}); sc.recent=sc.recent.slice(0,20);
+    spScanFlash(true);
+  }catch(e){ sc.last={kind:"error",msg:"Couldn't save: "+(e.message||e)}; spScanFlash(false); }
+  spRefreshParts(); spScanFocus();
+}
+// A scanner types fast and ends with Enter. If that happens while nothing is focused (any tab), treat it as a scan.
+(function(){
+  let buf="", t0=0, tl=0;
+  document.addEventListener("keydown",e=>{
+    const ae=document.activeElement, editable=ae && (ae.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName));
+    if(editable || document.querySelector(".scrim") || e.ctrlKey || e.metaKey || e.altKey) { buf=""; return; }
+    const now=Date.now();
+    if(e.key==="Enter"){
+      const fast=buf.length>=3 && (tl-t0)/Math.max(1,buf.length-1)<60;
+      if(fast){ e.preventDefault(); const code=buf; buf="";
+        if(route()!=="parts") location.hash="parts";
+        setTimeout(()=>{ spScanFocus(); spOnScan(code); },60); }
+      buf=""; return;
+    }
+    if(e.key.length!==1) return;
+    if(now-tl>120) { buf=""; t0=now; }
+    buf+=e.key; tl=now;
+  }, true);
+})();
+// ---- list / tab ----
+function spSorted(list){ return list.slice().sort((a,b)=>spSecIdx(a)-spSecIdx(b) || String(a.machine).localeCompare(String(b.machine)) || String(a.part).localeCompare(String(b.part))); }
+function spFiltered(){
+  const q=SP.q.trim().toLowerCase();
+  return spSorted(SP.parts.filter(p=>(!SP.mf || spForMachine(p,SP.mf)) && (!SP.low || spIsLow(p)) &&
+    (!q || [p.part,p.partNo,p.location,p.notes,p.machine,p.section,...spCodes(p)].join(" ").toLowerCase().includes(q))));
+}
+function spActs(p, full){
+  return h("td",{class:"acts"},
+    h("button",{class:"btn small",title:"Take parts out of stock",onclick:ev=>{ev.stopPropagation(); spOpenAdjust(p,"use");},text:"Use"}),
+    h("button",{class:"btn small",title:"Add parts that came in",onclick:ev=>{ev.stopPropagation(); spOpenAdjust(p,"receive");},text:"Receive"}),
+    full?h("button",{class:"btn small",title:"Enter a counted quantity",onclick:()=>spOpenAdjust(p,"set"),text:"Set count"}):null,
+    full?h("button",{class:"btn small",onclick:()=>spOpenEdit(p),text:"Edit"}):null);
+}
+function spTable(list, full=true, onSel){
+  if (!list.length) return h("div",{class:"empty",text: SP.parts.length ? "No parts match." : "No spare parts yet — click + Add part."});
+  const tb=h("tbody"), hit=SP.scan.last && SP.scan.last.id, ncol=full?10:6;
+  let sec=null;
+  list.forEach(p=>{
+    if(spSecName(p)!==sec){ sec=spSecName(p); const n=list.filter(x=>spSecName(x)===sec).length;
+      tb.append(h("tr",{class:"sp-sec"}, h("td",{colspan:ncol}, sec, h("span",{class:"n",text:`${n} part${n===1?"":"s"}`})))); }
+    const ck=full?h("input",{type:"checkbox",checked:SP.sel.has(p.id),title:"Select for labels"}):null;
+    if(ck) ck.addEventListener("change",()=>{ ck.checked?SP.sel.add(p.id):SP.sel.delete(p.id); if(onSel) onSel(); });
+    tb.append(h("tr",{class:[spIsLow(p)?"low":"", full&&hit===p.id?"hit":""].join(" ").trim()||null},
+      full?h("td",{class:"ck"},ck):null,
+      full?h("td",{class:"sp-code",text:p.code||"—"}):null,
+      full?h("td",{text:p.machine||"—"}):null,
+      h("td",null, h("b",{text:p.part}), p.notes?h("div",{class:"faint",style:"font-size:12px",text:p.notes}):null),
+      full?h("td",{class:"num",text:p.partNo||"—"}):null,
+      h("td",{class:"r num",text:spFmtN(p.onHand)}),
+      h("td",{class:"r num",text:spFmtN(p.minQty)}),
+      h("td",{text:p.location||"—"}),
+      h("td",null, spChip(p)),
+      spActs(p, full)));
+  });
+  let all=null;
+  if(full){ all=h("input",{type:"checkbox",title:"Select all shown",checked:list.every(p=>SP.sel.has(p.id))});
+    all.addEventListener("change",()=>{ list.forEach(p=>all.checked?SP.sel.add(p.id):SP.sel.delete(p.id)); tb.querySelectorAll(".ck input").forEach(c=>c.checked=all.checked); if(onSel) onSel(); }); }
+  return h("table",{class:"sp-table"},
+    h("thead",null,h("tr",null, full?h("th",{class:"ck"},all):null, full?h("th",{text:"Code"}):null, full?h("th",{text:"Machine"}):null, h("th",{text:"Part"}), full?h("th",{text:"Part #"}):null,
+      h("th",{class:"r",text:"On hand"}), h("th",{class:"r",text:"Min"}), h("th",{text:"Location"}), h("th",{text:"Status"}), h("th"))), tb);
+}
+function spStatus(){
+  if (SP.err) return h("div",{class:"banner err",text:SP.err});
+  if (!SP.loaded) return h("div",{class:"empty",text:"Loading spare parts…"});
+  return null;
+}
+function spView(){
+  const frag=document.createDocumentFragment();
+  frag.append(spScanPanel());
+  const low=spLowList().length, counted=SP.parts.filter(p=>p.onHand!=null).length;
+  const q=h("input",{type:"search",id:"sp-q",placeholder:"Search part, code, part #, location, notes",value:SP.q});
+  const mf=h("select",{id:"sp-mf"}, h("option",{value:""},"All machines"), ...spAllMachines().map(m=>h("option",{value:m,selected:spNorm(m)===spNorm(SP.mf)},m)));
+  const lowCb=h("input",{type:"checkbox",checked:SP.low});
+  const lblBtn=h("button",{class:"btn small",id:"sp-labels",onclick:()=>{ const sel=SP.parts.filter(p=>SP.sel.has(p.id)); spOpenLabels(sel.length?spSorted(sel):spFiltered()); }});
+  const clrBtn=h("button",{class:"btn small",text:"Clear selection",onclick:()=>{ SP.sel.clear(); draw(); }});
+  const listBox=h("div",{id:"sp-list"});
+  const paintLbl=()=>{ const n=SP.parts.filter(p=>SP.sel.has(p.id)).length; lblBtn.textContent=n?`Print labels (${n} selected)`:`Print labels (all ${spFiltered().length} shown)`; clrBtn.style.display=n?"":"none"; };
+  const draw=()=>{ listBox.replaceChildren(spTable(spFiltered(), true, paintLbl)); paintLbl(); };
+  q.addEventListener("input",()=>{ SP.q=q.value; draw(); });
+  mf.addEventListener("change",()=>{ SP.mf=mf.value; draw(); });
+  lowCb.addEventListener("change",()=>{ SP.low=lowCb.checked; draw(); });
+  const card=h("section",{class:"card",id:"spare-parts"},
+    h("div",{style:"display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px"},
+      h("h2",{style:"margin:0;flex:1",text:"Spare Parts"}),
+      h("span",{class:"muted",style:"font-size:13px",text:`${SP.parts.length} parts · ${counted} counted · `}),
+      h("span",{class:"chip "+(low?"bad":"good"),text:low?`${low} low stock`:"Nothing low"}),
+      h("button",{class:"btn primary small",onclick:()=>spOpenEdit(null),text:"+ Add part"})),
+    h("div",{class:"sp-tools"}, q, mf, h("label",{style:"display:inline-flex;gap:6px;align-items:center;font-size:13px"}, lowCb, "Low stock only"), lblBtn, clrBtn),
+    spStatus(), listBox,
+    h("div",{class:"legend",text:"Low stock = on hand at or below the min qty. Parts with no count or no min aren't flagged. Use subtracts from stock, Receive adds, Set count overwrites after a physical count. Tick parts to print labels for them; with none ticked, labels print for every part shown."}));
+  draw();
+  frag.append(card);
+  const uc=h("section",{class:"card",id:"parts-usage",style:"margin-top:12px"}, h("h2",{text:"Recent stock changes"}));
+  const us=SP.usage.slice(0,30);
+  if (!us.length) uc.append(h("div",{class:"empty",text:"Nothing logged yet."}));
+  else { const tb=h("tbody");
+    const TL={use:"Used",receive:"Received",set:"Count set",edit:"Edited",add:"Added",delete:"Removed",code:"Code added"};
+    us.forEach(u=>tb.append(h("tr",null, h("td",{class:"num",text:u.time||u.date}),
+      h("td",null, TL[u.type]||u.type, u.via==="scan"?h("span",{class:"chip info",style:"margin-left:6px",text:"scan"}):null),
+      h("td",null, h("b",{text:u.part}), u.code?h("span",{class:"sp-code faint",style:"margin-left:6px",text:u.code}):null, u.issue?h("div",{class:"faint",style:"font-size:12px",text:"Issue: "+u.issue}):null, u.note?h("div",{class:"faint",style:"font-size:12px",text:u.note}):null),
+      h("td",{text:u.machine||"—"}), h("td",{class:"r num",text:u.qty==null?"":String(u.qty)}),
+      h("td",{class:"r num",text:`${spFmtN(u.before)} → ${spFmtN(u.after)}`}), h("td",{text:who(u.by)}))));
+    uc.append(h("table",{class:"sp-table"}, h("thead",null,h("tr",null,h("th",{text:"When"}),h("th",{text:"What"}),h("th",{text:"Part"}),h("th",{text:"Machine"}),h("th",{class:"r",text:"Qty"}),h("th",{class:"r",text:"On hand"}),h("th",{text:"By"}))), tb)); }
+  frag.append(uc);
+  return frag;
+}
+function spMachineCard(m){
+  const list=spSorted(SP.parts.filter(p=>spForMachine(p,m)));
+  const low=list.filter(spIsLow).length;
+  return h("section",{class:"card",id:"spares-"+slug(m),style:"margin-top:12px"},
+    h("div",{style:"display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px"},
+      h("h2",{style:"margin:0;flex:1",text:"Spare parts"}),
+      low?h("span",{class:"chip bad",text:`${low} low stock`}):null,
+      h("button",{class:"btn small",onclick:()=>spOpenEdit(null, mlabel(m)),text:"+ Add part"}),
+      h("a",{class:"btn small",href:"#parts",text:"All spare parts"})),
+    spStatus(), SP.loaded ? spTable(list,false) : null);
+}
+// ---- overview / machine / tab decoration (runs after the page's own render) ----
+function spDecorate(){
+  const tabs=$("#tabs"), main=$("#main"), r=route();
+  if (tabs && !tabs.querySelector('a[href="#parts"]')){
+    const a=h("a",{href:"#parts",class:r==="parts"?"on":null,text:"Spare Parts"});
+    const setup=tabs.querySelector('a[href="#setup"]'); if(setup) tabs.insertBefore(a,setup); else tabs.append(a);
+  }
+  if (!main) return;
+  if (r==="parts"){
+    const ae=document.activeElement, hadQ=ae&&ae.id==="sp-q", pos=hadQ?ae.selectionStart:0, hadScan=!ae||ae===document.body||ae.id==="sp-scan";
+    main.replaceChildren(spView());
+    if (hadQ){ const q=$("#sp-q"); if(q){ q.focus(); try{ q.setSelectionRange(pos,pos); }catch(e){} } }
+    else if (hadScan) spScanFocus();
+    return;
+  }
+  const m=machines().find(x=>"m-"+slug(x)===r);
+  if (m){
+    const anchor=$("#parts-history");
+    const card=spMachineCard(m);
+    if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(card, anchor.nextSibling);
+    else main.append(card);
+    return;
+  }
+  if (!SP.loaded) return;
+  // Overview: low-stock count next to the fleet donuts, a line on each machine card, and a Needs-attention row
+  const low=spLowList(), counted=SP.parts.filter(p=>p.onHand!=null).length;
+  const stat=h("a",{class:"donut sp-stat",id:"fleet-spares",href:"#parts"},
+    h("div",{class:"dt",text:"Spare parts"}),
+    h("div",{class:"big",style:`color:var(--${low.length?"bad":"good"})`,text:String(low.length)}),
+    h("div",{style:`font-size:12px;font-weight:600;color:var(--${low.length?"bad":"good"})`,text:low.length?"Low stock":"Nothing low"}),
+    h("div",{class:"faint",style:"font-size:11px",text:`${counted} of ${SP.parts.length} counted`}));
+  const ft=$("#fleet-totals");
+  const row=ft && Array.from(ft.children).find(c=>c.tagName==="DIV" && /flex/.test(c.getAttribute("style")||""));
+  if (row) row.append(stat); else main.prepend(h("section",{class:"card",style:"margin-bottom:16px"}, stat));
+  for (const mm of machines()){
+    const n=low.filter(p=>spForMachine(p,mm)).length, cardEl=document.getElementById("card-"+slug(mm));
+    if (!n || !cardEl) continue;
+    const line=h("div",{class:"nabar",style:"background:var(--warn-bg);color:var(--warn)",text:`⚠ ${n} spare part${n>1?"s":""} low on stock`});
+    const dn=cardEl.querySelector(".donuts"); if(dn) cardEl.insertBefore(line,dn); else cardEl.append(line);
+  }
+  const na=$("#needs-attention");
+  if (na && low.length){
+    let ul=na.querySelector("ul"); if(!ul){ const em=na.querySelector(".empty"); if(em) em.remove(); ul=h("ul"); na.append(ul); }
+    const names=low.slice(0,4).map(p=>`${p.part} (${spFmtN(p.onHand)}/${spFmtN(p.minQty)})`).join(", ")+(low.length>4?`, +${low.length-4} more`:"");
+    ul.prepend(h("li",null, h("span",{class:"chip bad",text:"Low stock"}),
+      h("div",{class:"what"}, h("b",{text:"Spare parts"}), ` · ${low.length} at or below min: `, h("span",{class:"faint",text:names})),
+      h("a",{class:"btn small",href:"#parts",onclick:()=>{ SP.low=true; },text:"Open"})));
+  }
+}
+// ---- forms ----
+function spOpenEdit(p, presetMachine, preset={}){
+  if (!SP.loaded){ spFlash(SP.err||"Spare parts are still loading — try again in a moment."); return; }
+  const cur=p?spMachList(p).map(spNorm):presetMachine?[spNorm(presetMachine)]:[];
+  const boxes=spAllMachines().map(m=>({m, cb:h("input",{type:"checkbox",checked:cur.includes(spNorm(m))})}));
+  const other=h("input",{placeholder:"Other machine (optional)"});
+  const part=h("input",{value:p?p.part:"",placeholder:"Part name"}), pn=h("input",{value:p?p.partNo:"",placeholder:"Part # (optional)"});
+  const oh=h("input",{type:"number",min:0,step:"any",value:p&&p.onHand!=null?p.onHand:"",placeholder:"blank = not counted"});
+  const mn=h("input",{type:"number",min:0,step:"any",value:p&&p.minQty!=null?p.minQty:"",placeholder:"blank = no alert"});
+  const loc=h("input",{value:p?p.location:"",placeholder:"Shelf / bin / cabinet"});
+  const curSec=p?spSecName(p):(preset.section||"");
+  const sec=h("select",null, h("option",{value:"",selected:!curSec||curSec==="Other"},"— Other / none —"), ...SP_SECTIONS.map(x=>h("option",{value:x,selected:x===curSec},x)));
+  const code=h("input",{class:"sp-code",value:p?(p.code||""):(preset.code||""),placeholder:p?"blank = keep / auto":`blank = next free (${SP.nextCode||"SP-…"})`});
+  const alt=h("input",{class:"sp-code",value:p?(p.altCodes||[]).join(", "):"",placeholder:"Manufacturer barcodes, comma-separated (optional)"});
+  const notes=h("textarea",{rows:2,placeholder:"Vendor, sizes, anything useful"});
+  notes.value=p?p.notes:"";
+  const codeNote=p&&p.code?h("div",{class:"faint",style:"font-size:12px;margin:-4px 0 8px",text:"Changing the code means labels already printed with the old code stop working — reprint them."}):null;
+  const del=p?h("button",{class:"btn danger small",style:"margin-top:4px",text:"Remove this part",onclick:async ev=>{
+    if(!confirm(`Remove "${p.part}" from spare parts? Its history stays in the Parts Usage log.`)) return;
+    ev.target.disabled=true;
+    try{ spApply(await spCall("spDeletePart", p.id, S.me||"")); ev.target.closest(".scrim").remove(); spFlash(`Removed ${p.part}.`); spScanFocus(); }
+    catch(e){ ev.target.disabled=false; alert("Couldn't remove: "+(e.message||e)); } }}):null;
+  modal(p?`Edit part: ${p.part}`:preset.code?`New part for code ${preset.code}`:"Add spare part", h("div",null,
+    h("div",{class:"field"}, h("label",{text:"Machine(s)"}), h("div",{class:"sp-mlist"}, ...boxes.map(b=>h("label",{style:"display:inline-flex;gap:5px;align-items:center"}, b.cb, b.m)))),
+    field("Other machine",other),
+    h("div",{class:"two"}, field("Part",part), field("Section",sec)),
+    h("div",{class:"two"}, field("Code (on the label)",code), field("Other codes",alt)), codeNote,
+    h("div",{class:"two"}, field("Part #",pn), field("Location",loc)),
+    h("div",{class:"two"}, field("On hand",oh), field("Min qty (alert at or below)",mn)),
+    field("Notes",notes), del), async()=>{
+    if(!part.value.trim()){ part.focus(); part.style.borderColor="var(--bad)"; return false; }
+    const ms=boxes.filter(b=>b.cb.checked).map(b=>b.m); if(other.value.trim()) ms.push(other.value.trim());
+    const want=spClean(code.value), expect=want||(p?p.code:"")||SP.nextCode;
+    const d=await spCall("spSavePart", {id:p?p.id:"", machine:ms.join(", "), part:part.value.trim(), partNo:pn.value.trim(),
+      onHand:oh.value===""?null:+oh.value, minQty:mn.value===""?null:+mn.value, location:loc.value.trim(), notes:notes.value.trim(),
+      code:want, altCodes:alt.value, section:sec.value, via:preset.via||"manual"}, S.me||"");
+    spApply(d);
+    const saved=p?SP.parts.find(x=>x.id===p.id):spFindCode(expect);
+    if(preset.code){ const np=spFindCode(preset.code)||saved; if(np) SP.scan.last={kind:"found",id:np.id,code:preset.code,msg:`Added — ${preset.code} now scans as this part.`}; }
+    else if(p && SP.scan.last && SP.scan.last.id===p.id) SP.scan.last={...SP.scan.last, msg:"Saved."};
+    spFlash(p?`Saved ${part.value.trim()}.`:`Added ${part.value.trim()}${saved&&saved.code?` (${saved.code})`:""}.`);
+    setTimeout(spScanFocus,0);
+  }, p?"Save":"Add part");
+}
+function spOpenAdjust(p, type){
+  const T={use:["Use","Take out of stock","Quantity used"],receive:["Receive","Add to stock","Quantity received"],set:["Set count","Physical count","Count on hand"]}[type];
+  const qty=h("input",{type:"number",min:0,step:"any",value:type==="set"?(p.onHand!=null?p.onHand:""):1});
+  const iss=h("select",null, h("option",{value:""},"— Not tied to an issue —"),
+    ...S.events.filter(e=>e.status!=="resolved" && spForMachine(p,e.machine)).map(e=>h("option",{value:e.id},`${mlabel(e.machine)} · ${e.title||KINDS[e.kind]||"Issue"}`)));
+  const note=h("input",{placeholder:type==="receive"?"PO / vendor (optional)":"Note (optional)"});
+  const warn=h("div",{style:"color:var(--warn);font-size:13px;margin-bottom:8px"});
+  const chk=()=>{ warn.textContent = type==="use" && p.onHand!=null && +qty.value>p.onHand ? `Only ${spFmtN(p.onHand)} on hand — saving will set the count to 0 and log the shortage.` : type==="use" && p.onHand==null ? "This part has no count yet, so only the usage gets logged." : ""; };
+  qty.addEventListener("input",chk); chk();
+  modal(`${T[0]}: ${p.part}`, h("div",null,
+    h("div",{class:"muted",style:"margin-bottom:10px",text:`${p.code?p.code+" · ":""}${p.machine||"—"} · on hand ${spFmtN(p.onHand)} · min ${spFmtN(p.minQty)}${p.location?` · ${p.location}`:""}`}),
+    field(T[2],qty), warn, type==="use"?field("For issue",iss):null, field("Note",note)), async()=>{
+    const n=+qty.value;
+    if(qty.value==="" || !(n>=0) || (type!=="set" && !(n>0))){ qty.focus(); qty.style.borderColor="var(--bad)"; return false; }
+    const ev=iss.value?S.events.find(e=>e.id===iss.value):null;
+    const issue=ev?{id:ev.id,title:ev.title||KINDS[ev.kind]||"",machine:mlabel(ev.machine)}:null;
+    let res=await spCall("spAdjust", p.id, type, n, {note:note.value.trim(), issue, by:S.me||"", confirmShort:false, via:"manual"});
+    if(res && res.needConfirm){ if(!confirm(spShortMsg(res.shortages))) return false; res=await spCall("spAdjust", p.id, type, n, {note:note.value.trim(), issue, by:S.me||"", confirmShort:true, via:"manual"}); }
+    spApply(res); spFlash(`${T[1]}: ${p.part} ${type==="set"?"= ":type==="use"?"−":"+"}${n}.${res&&res.warnings&&res.warnings.length?" "+res.warnings.join(" "):""}`);
+    setTimeout(spScanFocus,0);
+  }, T[0]);
+}
+function spShortMsg(sh){ return "Not enough on hand:\n"+sh.map(s=>`• ${s.part}: using ${s.qty}, only ${s.onHand} on hand`).join("\n")+"\n\nRecord it anyway? The count will be set to 0 and the shortage logged."; }
+// ---- printable labels ----
+const SP_LBL={
+  a5160:{name:"Avery 5160 / 8160 sheet — 30 per page, 2⅝ × 1 in", sheet:true, w:2.625, h:1, cols:3, rows:10, top:.5, left:.1875, gapX:.125, gapY:0},
+  t2x1:{name:"Thermal roll — 2 × 1 in", sheet:false, w:2, h:1},
+  t225:{name:"Thermal roll — 2¼ × 1¼ in", sheet:false, w:2.25, h:1.25}
+};
+function spLabelInner(p, f, kind, showLoc){
+  const code=p.code||"", name=`<div class="nm">${spEsc(p.part)}</div>`;
+  if(kind==="c128")
+    return `<div class="lb c128">${name}<div class="bc">${spC128Svg(code,"100%",(f.h*.42).toFixed(3)+"in")}</div><div class="ft"><span class="cd">${spEsc(code)}</span>${showLoc&&p.location?`<span class="lc">${spEsc(p.location)}</span>`:""}</div></div>`;
+  return `<div class="lb qr"><div class="q">${spQrSvg(code,(f.h-.12).toFixed(3)+"in")}</div><div class="tx">${name}<div class="cd">${spEsc(code)}</div>${showLoc&&p.location?`<div class="lc">${spEsc(p.location)}</div>`:""}</div></div>`;
+}
+/** Label rules as [selector, declarations]; scope prefixes every selector (used for the on-screen preview). */
+function spLabelRules(f, kind, scope=""){
+  const fs=Math.max(6.5, Math.min(9, f.h*8.5)), R=[
+    [".lb",`box-sizing:border-box;width:${f.w}in;height:${f.h}in;overflow:hidden;padding:.06in .08in;background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif;text-align:left`],
+    [".lb *","box-sizing:border-box;margin:0;padding:0"],
+    [".lb.qr","display:flex;gap:.06in;align-items:center"], [".lb.qr .q","flex:none"],
+    [".lb.qr .tx","flex:1;min-width:0;display:flex;flex-direction:column;gap:.02in"],
+    [".lb .nm",`font-size:${fs.toFixed(1)}pt;font-weight:700;line-height:1.12;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3`],
+    [".lb.c128 .nm","white-space:nowrap;text-overflow:ellipsis;display:block"],
+    [".lb .cd",`font-family:"Courier New",monospace;font-size:${(fs+1).toFixed(1)}pt;font-weight:700;letter-spacing:.02em`],
+    [".lb .lc",`font-size:${(fs*.85).toFixed(1)}pt;color:#222;overflow:hidden;white-space:nowrap;text-overflow:ellipsis`],
+    [".lb.c128","display:flex;flex-direction:column;justify-content:space-between"],
+    [".lb.c128 .ft","display:flex;justify-content:space-between;gap:.08in;align-items:baseline"]];
+  if(f.sheet) R.push([".sheet",`box-sizing:border-box;width:8.5in;height:11in;padding:${f.top}in ${f.left}in 0;display:grid;grid-template-columns:repeat(${f.cols},${f.w}in);grid-auto-rows:${f.h}in;column-gap:${f.gapX}in;row-gap:${f.gapY}in;align-content:start;break-after:page;page-break-after:always;overflow:hidden;background:#fff`]);
+  else R.push([".lb","break-after:page;page-break-after:always"]);
+  return R.map(([s,d])=>`${scope?scope+" ":""}${s}{${d}}`).join("\n");
+}
+const spPageRule = f => f.sheet ? "@page{size:8.5in 11in;margin:0}" : `@page{size:${f.w}in ${f.h}in;margin:0}`;
+function spLabelBody(list, f, kind, copies, start, showLoc){
+  const items=[]; list.forEach(p=>{ for(let i=0;i<copies;i++) items.push(p); });
+  if(!f.sheet) return {n:items.length, html:items.map(p=>spLabelInner(p,f,kind,showLoc)).join("")};
+  const per=f.cols*f.rows, cells=Array(Math.max(0,Math.min(per,start)-1)).fill(null).concat(items); let html="";
+  for(let i=0;i<cells.length;i+=per) html+=`<div class="sheet">${cells.slice(i,i+per).map(p=>p?spLabelInner(p,f,kind,showLoc):`<div class="lb"></div>`).join("")}</div>`;
+  return {n:items.length, html};
+}
+/** Full printable HTML document for the labels (opened in a new window). */
+function spLabelDoc(list, fmt, kind, copies=1, start=1, showLoc=true){
+  const f=SP_LBL[fmt]||SP_LBL.a5160, b=spLabelBody(list,f,kind,copies,start,showLoc);
+  const css=`body{margin:0;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}\n${spLabelRules(f,kind)}\n${spPageRule(f)}
+.bar{font:13px Arial;padding:10px;background:#f3f3f3;border-bottom:1px solid #ccc;display:flex;gap:12px;align-items:center}
+.bar button{font:600 14px Arial;padding:6px 16px}
+@media print{.bar{display:none}}
+@media screen{${f.sheet?".sheet{outline:1px dashed #bbb;margin:10px auto}":".lb{outline:1px dashed #bbb;margin:8px}"}}`;
+  const T=t=>"<"+t+">";  // tags built at run time so no page-level tags appear literally inside this script
+  return T("!DOCTYPE html")+T("html")+T("head")+`<meta charset="utf-8"><title>Spare part labels (${b.n})</title>`+T("style")+css+T("/style")+T("/head")+T("body")+
+    `<div class="bar"><button onclick="window.print()">Print</button><span>${b.n} label${b.n===1?"":"s"} · ${spEsc(f.name)} · print at 100% / “Actual size”, margins None or Default.</span></div>${b.html}`+T("/body")+T("/html");
+}
+function spPrintLabels(list, fmt, kind, copies, start, showLoc){
+  let w=null;
+  try{ w=window.open("","_blank","width=950,height=750"); }catch(e){ w=null; }
+  if(w && w.document){
+    try{ w.document.open(); w.document.write(spLabelDoc(list,fmt,kind,copies,start,showLoc)); w.document.close(); setTimeout(()=>{ try{ w.focus(); w.print(); }catch(e){} },500); return "window"; }
+    catch(e){ try{ w.close(); }catch(x){} }
+  }
+  // Pop-up blocked: print from this page instead (everything but the labels is hidden while printing).
+  const f=SP_LBL[fmt]||SP_LBL.a5160, b=spLabelBody(list,f,kind,copies,start,showLoc);
+  for(const id of ["sp-print","sp-print-css"]){ const o=document.getElementById(id); if(o) o.remove(); }
+  const box=h("div",{id:"sp-print",class:"sp-print-only"}); box.innerHTML=b.html;
+  const st=h("style",{id:"sp-print-css"}); st.textContent=`@media print{${spLabelRules(f,kind)}}\n${spPageRule(f)}`;
+  document.head.append(st); document.body.append(box); document.body.classList.add("sp-printing");
+  const done=()=>{ document.body.classList.remove("sp-printing"); box.remove(); st.remove(); window.removeEventListener("afterprint",done); };
+  window.addEventListener("afterprint",done); setTimeout(()=>{ try{ window.print(); }catch(e){} setTimeout(done,2000); },50);
+  return "inline";
+}
+function spOpenLabels(list){
+  list=(list||[]).filter(Boolean);
+  if(!list.length){ spFlash("No parts to print labels for."); return; }
+  const noCode=list.filter(p=>!p.code);
+  const fmt=h("select",null, ...Object.entries(SP_LBL).map(([k,v])=>h("option",{value:k},v.name)));
+  const kind=h("select",null, h("option",{value:"qr"},"QR code (needs a 2D / “image” scanner)"), h("option",{value:"c128"},"Barcode — Code 128 (any scanner)"));
+  const copies=h("input",{type:"number",min:1,max:50,step:1,value:1});
+  const start=h("input",{type:"number",min:1,max:30,step:1,value:1});
+  const loc=h("input",{type:"checkbox",checked:true});
+  const prev=h("div",{class:"sp-lbl-prev"}), info=h("div",{class:"faint",style:"font-size:12px;margin:6px 0"});
+  const startField=field("Start at label # (partly used sheet)",start);
+  const sample=list.find(p=>p.code)||list[0];
+  const opts=()=>({fmt:fmt.value, kind:kind.value, copies:Math.max(1,Math.min(50,Math.round(+copies.value||1))), start:Math.max(1,Math.min(30,Math.round(+start.value||1))), loc:loc.checked});
+  const paint=()=>{ const o=opts(), f=SP_LBL[o.fmt]; startField.style.display=f.sheet?"":"none";
+    try{ const st=document.createElement("style"); st.textContent=spLabelRules({...f,sheet:false},o.kind,".sp-lbl-prev").replace(/break-after:page;page-break-after:always/g,"");
+      prev.innerHTML=spLabelInner(sample,f,o.kind,o.loc); prev.prepend(st); }
+    catch(e){ prev.textContent=String(e.message||e); }
+    const n=list.filter(p=>p.code).length*o.copies, sheets=f.sheet?Math.ceil((n+o.start-1)/(f.cols*f.rows)):0;
+    info.textContent=`${n} label${n===1?"":"s"}${f.sheet?` on ${sheets} sheet${sheets===1?"":"s"}`:""}. They open in a new window — print at 100% (“Actual size”).`; };
+  [fmt,kind,copies,start,loc].forEach(x=>x.addEventListener(x.tagName==="SELECT"||x.type==="checkbox"?"change":"input",paint));
+  modal(`Print labels — ${list.length} part${list.length===1?"":"s"}`, h("div",null,
+    noCode.length?h("div",{class:"banner err",text:`${noCode.length} part${noCode.length>1?"s have":" has"} no code yet (${noCode.slice(0,3).map(p=>p.part).join(", ")}${noCode.length>3?"…":""}) and will be skipped — give them a code in Edit.`}):null,
+    field("Label stock",fmt), field("Code type",kind),
+    h("div",{class:"two"}, field("Copies of each",copies), startField),
+    h("label",{style:"display:inline-flex;gap:6px;align-items:center;font-size:13px;margin-bottom:8px"}, loc, "Show location on label"),
+    h("div",{class:"faint",style:"font-size:12px;margin-bottom:4px",text:"Preview"}), prev, info), async()=>{
+    const o=opts(), ok=list.filter(p=>p.code);
+    if(!ok.length){ info.textContent="None of these parts has a code yet."; return false; }
+    const how=spPrintLabels(ok,o.fmt,o.kind,o.copies,o.start,o.loc);
+    spFlash(how==="window"?`Labels opened in a new window (${ok.length*o.copies}).`:"Pop-up was blocked, so the labels were sent to print from this page.");
+  }, "Print");
+  paint();
+}
+// ---- "parts used" picker inside Log issue / Resolve ----
+function spPicker(getMachine){
+  const rows=h("div"), el=h("div",{class:"sp-pick"},
+    h("div",{style:"display:flex;align-items:center;gap:8px"}, h("b",{style:"flex:1;font-size:13px",text:"Spare parts used (comes off stock)"}),
+      h("button",{class:"btn small",type:"button",onclick:()=>addRow(),text:"+ Add part used"})), rows);
+  const opts=()=>{ const m=getMachine(), mine=spSorted(SP.parts.filter(p=>m&&spForMachine(p,m))), rest=spSorted(SP.parts.filter(p=>!mine.includes(p)));
+    const o=p=>h("option",{value:p.id},`${p.part}${p.partNo?` (#${p.partNo})`:""} — ${spFmtN(p.onHand)} on hand`);
+    return [h("option",{value:""},"— pick a part —"), mine.length?h("optgroup",{label:"This machine"},...mine.map(o)):null, rest.length?h("optgroup",{label:mine.length?"Other parts":"All parts"},...rest.map(o)):null]; };
+  const list=[];
+  function addRow(){
+    if(!SP.parts.length){ rows.replaceChildren(h("div",{class:"faint",style:"font-size:12px;margin-top:6px",text:SP.loaded?"No spare parts in inventory yet.":"Spare parts still loading…"})); return; }
+    const sel=h("select",null,...opts()), q=h("input",{type:"number",min:1,step:"any",value:1}), w=h("div",{class:"warn"});
+    const r={sel,q};
+    const chk=()=>{ const p=SP.parts.find(x=>x.id===sel.value); w.textContent = p && p.onHand!=null && +q.value>p.onHand ? `Only ${spFmtN(p.onHand)} on hand — count will go to 0 and the shortage gets logged.` : p && p.onHand==null ? "No count on file for this part — usage is logged only." : ""; };
+    sel.addEventListener("change",chk); q.addEventListener("input",chk);
+    const line=h("div",{class:"row"}, sel, q, h("button",{class:"btn small",type:"button",title:"Remove",text:"×",onclick:()=>{ line.remove(); list.splice(list.indexOf(r),1); }}), w);
+    list.push(r); rows.append(line);
+  }
+  return {el, refresh:()=>list.forEach(r=>{ const v=r.sel.value; r.sel.replaceChildren(...opts()); r.sel.value=v; }),
+    items:()=>list.map(r=>({id:r.sel.value, qty:+r.q.value})).filter(x=>x.id && x.qty>0)};
+}
+function spFieldInput(md, label){ const f=Array.from(md.querySelectorAll(".field")).find(x=>{ const l=x.querySelector("label"); return l && l.textContent.trim().toLowerCase()===label.toLowerCase(); }); return f ? f.querySelector("input,select,textarea") : null; }
+function spHookModal(scrim, ctx){
+  const md=scrim.querySelector(".modal"); if(!md) return;
+  const save=md.querySelector(".actions .btn.primary"); if(!save) return;
+  const pk=spPicker(()=>ctx.machine(md));
+  const anchor=md.querySelector(".formerr")||md.querySelector(".actions");
+  anchor.parentNode.insertBefore(pk.el, anchor);
+  const msel=spFieldInput(md,"Machine"); if(msel) msel.addEventListener("change",pk.refresh);
+  let snap=null;
+  save.addEventListener("click",()=>{ snap={items:pk.items(), issue:ctx.issue(md)}; }, true);
+  const mo=new MutationObserver(()=>{ if(scrim.isConnected) return; mo.disconnect();
+    // The page closes the dialog with the Save button still disabled only after a successful save.
+    if(snap && snap.items.length && save.disabled) spDeduct(snap.issue, snap.items); });
+  mo.observe(scrim.parentNode||document.body,{childList:true});
+}
+async function spDeduct(issue, items, confirmed=false){
+  try{
+    let res=await spCall("spUseParts", issue, items, confirmed, S.me||"");
+    if(res && res.needConfirm){
+      if(!confirm(spShortMsg(res.shortages))){ spFlash("Repair saved, but no parts were taken off stock."); return; }
+      res=await spCall("spUseParts", issue, items, true, S.me||"");
+    }
+    spApply(res);
+    const names=items.map(x=>{ const p=SP.parts.find(y=>y.id===x.id); return `${x.qty}× ${p?p.part:x.id}`; }).join(", ");
+    spFlash(`Taken off stock: ${names}.${res.warnings&&res.warnings.length?" "+res.warnings.join(" "):""}`);
+  }catch(e){ S.err="Repair saved, but parts couldn't be taken off stock: "+(e.message||e)+" — use the Spare Parts tab to adjust."; render(); }
+}
+function spWrapOpen(orig, ctx){
+  return function(){
+    const before=document.querySelectorAll(".scrim").length;
+    const r=orig.apply(this, arguments);
+    try{ const all=document.querySelectorAll(".scrim"); if(all.length>before) spHookModal(all[all.length-1], ctx(...arguments)); }catch(e){ console.warn("spare parts picker:", e); }
+    return r;
+  };
+}
+try{
+  const _spRender=render;
+  render=function(){ const r=_spRender.apply(this, arguments); try{ spDecorate(); }catch(e){ console.warn("spare parts:", e); } return r; };
+  openResolve=spWrapOpen(openResolve, e=>({ machine:()=>e.machine, issue:()=>({id:e.id, title:e.title||KINDS[e.kind]||"", machine:mlabel(e.machine)}) }));
+  openIssue=spWrapOpen(openIssue, ()=>({
+    machine:md=>{ const s=spFieldInput(md,"Machine"); return s?s.value:""; },
+    issue:md=>{ const s=spFieldInput(md,"Machine"), t=spFieldInput(md,"Title"); return {id:"", title:t?t.value.trim():"", machine:s?mlabel(s.value):""}; } }));
+}catch(e){ console.warn("spare parts add-on couldn't attach:", e); }
+document.addEventListener("click",()=>setTimeout(spScanFocusIfIdle,0));
+try{ window.spQrSvgForTest=spQrSvg; window.spC128BitsForTest=spC128Bits; window.spLabelDocForTest=spLabelDoc; }catch(e){}
+spLoad();
+setInterval(()=>{ if(!document.hidden && !document.querySelector(".scrim")) spLoad(); }, 60000);
+setInterval(()=>{ if(!document.hidden) spScanFocusIfIdle(); }, 1500);
+</script>
