@@ -11,7 +11,7 @@ export async function getMaintenance() {
   const issues = table(issuesR).rows.map((r) => ({
     id: r["id"], machine: r["machine"], kind: r["kind"], title: r["title"], severity: (r["severity"] || "").toLowerCase(),
     opened: isoDate(r["opened"]) || msToIso(r["ts"]), status: (r["status"] || "").toLowerCase(), resolved: isoDate(r["resolved"]),
-    down: (r["machineDown"] || "").toUpperCase() === "TRUE", downtimeHrs: num(r["downtimeHrs"]),
+    down: (r["machineDown"] || "").toUpperCase() === "TRUE" && !r["downEnd"], downtimeHrs: num(r["downtimeHrs"]),
     partNeeded: (r["partNeeded"] || "").toUpperCase() === "TRUE", notes: r["notes"],
   }));
   const open = issues.filter((i) => i.status !== "resolved" && i.status !== "closed");
@@ -47,13 +47,23 @@ export async function getMaintenance() {
 }
 
 export async function getPressIssues() {
-  const [rows] = await readRanges(SHEETS.pressIssues, ["'Issues'!A1:W"]);
+  const [rows] = await readRanges(SHEETS.pressIssues, ["'Issues'!A1:Z"]);
   const issues = table(rows).rows.map((r) => ({
     id: r["id"], press: r["press"], category: r["category"], title: r["title"], errorCode: r["errorCode"],
     severity: (r["severity"] || "").toLowerCase(), down: (r["pressDown"] || "").toUpperCase() === "TRUE",
     status: (r["status"] || "").toLowerCase(), openedAt: r["openedAt"], openedBy: r["openedBy"], shift: r["openedShift"],
     resolvedAt: r["resolvedAt"], fix: r["fix"], rootCause: r["rootCause"], caseNo: r["caseNo"],
+    ticket: r["ticket"], notes: r["description"], tried: r["tried"], source: r["source"],
+    photos: (r["photos"] || "").split(",").map((x) => x.trim()).filter(Boolean),
   }));
   const open = issues.filter((i) => i.status !== "resolved" && i.status !== "closed");
   return { issues, open, resolved: issues.filter((i) => !open.includes(i)) };
+}
+
+/** One photo from the Photos tab of the HP Press Issues Log (stored as base64 chunks) */
+export async function getPressPhoto(photoId: string): Promise<{ mime: string; data: Buffer } | null> {
+  const [rows] = await readRanges(SHEETS.pressIssues, ["'Photos'!A2:F"]);
+  const parts = rows.filter((r) => r[0] === photoId).sort((a, b) => Number(a[2]) - Number(b[2]));
+  if (!parts.length) return null;
+  return { mime: parts[0][3] || "image/jpeg", data: Buffer.from(parts.map((r) => r[4]).join(""), "base64") };
 }
