@@ -32,7 +32,6 @@ export default function MigrateButtons() {
   return (
     <div className="grid gap-3 md:grid-cols-2">
       {row("ap", "Current Outstanding AP → Accounts Payable", "Bills (AMEX, ACH), auto-pays, Supplier Info, the Calyx credit and today’s Chase/AMEX balances. The Payment Information tab (bank numbers) is not copied.")}
-      {row("ar", "PRX Current Finance → Accounts Receivable", "Every invoice from the customer tabs (EMP, BUP, GRM, ZNL, TFM …) with paid status and balances, plus the cash-balance history.")}
     </div>
   );
 }

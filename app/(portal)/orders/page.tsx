@@ -35,7 +35,7 @@ export default async function Orders({ searchParams }: { searchParams: Record<st
   const salesYtd = new Map((ar?.sales || []).map((s) => [s.company, s.total]));
   const d30 = addDays(today, -29);
   const last30 = new Map<string, number>();
-  (ar?.rows || []).filter((r) => r.status !== "Void" && isoDate(r.invoiceDate) >= d30).forEach((r) => last30.set(r.company, (last30.get(r.company) || 0) + Number(r.amount || 0)));
+  (ar?.salesRows || []).filter((r) => r.date >= d30).forEach((r) => last30.set(r.company, (last30.get(r.company) || 0) + r.amount));
   const arByCo = new Map((ar?.customers || []).map((c) => [c.company, c]));
 
   // Backlog estimate: open footage × that customer's invoiced $/ft (else the product's, else overall)

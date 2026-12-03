@@ -1,6 +1,6 @@
 import "server-only";
 import { getOrders } from "./orders";
-import { arInvoices, getRates } from "./accounting";
+import { getInvoices, getRates } from "./accounting";
 import { col, getDataset, nval, val } from "./labeltraxx";
 import { addDays, isoDate, num, todayDenver } from "../util";
 
@@ -14,7 +14,7 @@ import { addDays, isoDate, num, todayDenver } from "../util";
 export async function getJobCost(days = 90) {
   const today = todayDenver();
   const from = addDays(today, -(days - 1));
-  const [orders, invoices, rates, lt] = await Promise.all([getOrders({ shipped: true }), arInvoices.list().catch(() => []), getRates(), getDataset("jobcost").catch(() => null)]);
+  const [orders, invoices, rates, lt] = await Promise.all([getOrders({ shipped: true }), getInvoices().then((x) => x?.invoices || []).catch(() => []), getRates(), getDataset("jobcost").catch(() => null)]);
 
   const shipped = orders.shipped.filter((j) => j.shipDate >= from && j.shipDate <= today && j.ticket);
   const normPo = (p: string) => p.trim().toUpperCase();

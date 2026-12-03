@@ -2,6 +2,7 @@ import "server-only";
 import { defineTable } from "./store";
 import { daysBetween, isoDate, num, todayDenver, addDays } from "../util";
 import { getAccounts } from "./orders";
+import { col, getDataset, nval, val } from "./labeltraxx";
 
 /* ------------------------------------------------------------------ tables */
 // All live in the Print X MIS Data sheet. The portal is the system of record.
@@ -68,12 +69,70 @@ export const AGING = ["Current", "1–30", "31–60", "61–90", "90+"] as const
 const bucketOf = (daysLate: number) => (daysLate <= 0 ? 0 : daysLate <= 30 ? 1 : daysLate <= 60 ? 2 : daysLate <= 90 ? 3 : 4);
 export const balanceOf = (i: Invoice) => (i.status === "Paid" || i.status === "Void" ? 0 : Math.max(0, num(i.amount) - num(i.paidAmount)));
 
+/**
+ * Invoices come from the Label Traxx "Invoices / AR" export (Accounting → Imports).
+ * Columns are found by name, so most Label Traxx invoice / aging layouts work.
+ */
+export async function getInvoices(): Promise<{ invoices: Invoice[]; importedAt: string; file: string; hasBalance: boolean } | null> {
+  const ds = await getDataset("invoices").catch(() => null);
+  if (!ds) return null;
+  const h = ds.headers;
+  const c = {
+    no: col(h, /^inv(oice)?(no|num|number|#)$/i, /^invoice$/i, /inv.*(no|num|#)/i),
+    date: col(h, /^inv(oice)?date$/i, /^date$/i, /invdate|invoicedate/i, /date/i),
+    cust: col(h, /^customer(name)?$/i, /^custname$/i, /^(bill(to)?)?name$/i, /customer/i, /company/i),
+    acct: col(h, /^cust(omer)?(no|num|number|id|code|#)$/i, /^account$/i),
+    po: col(h, /^(cust(omer)?)?po(no|num|number|#)?$/i, /purchaseorder/i),
+    amt: col(h, /^(inv(oice)?)?total$/i, /^(inv(oice)?)?amount$/i, /^amt$/i, /total/i, /amount/i),
+    bal: col(h, /^balance(due)?$/i, /^(amount|amt)due$/i, /^open(amount|balance)?$/i, /balance/i, /due$/i),
+    paid: col(h, /^(amount|amt)?paid$/i, /paidamount/i, /payments?/i),
+    due: col(h, /^duedate$/i, /^due$/i, /duedate/i),
+    terms: col(h, /^terms$/i),
+  };
+  if (c.no < 0 || c.amt < 0) throw new Error(`Label Traxx invoice export: couldn't find the invoice # and amount columns (headers: ${h.join(", ")}).`);
+  const hasBalance = c.bal >= 0 || c.paid >= 0;
+  const invoices: Invoice[] = [];
+  const seen = new Set<string>();
+  for (const r of ds.rows) {
+    const no = val(r, c.no).trim();
+    if (!no || /total/i.test(no) || seen.has(no)) continue;
+    seen.add(no);
+    const amount = nval(r, c.amt);
+    const balance = c.bal >= 0 ? nval(r, c.bal) : c.paid >= 0 ? amount - nval(r, c.paid) : amount;
+    const date = isoDate(val(r, c.date));
+    const termDays = Number((val(r, c.terms).match(/(\d+)/) || [])[1]) || 30;
+    const due = isoDate(val(r, c.due)) || (date ? addDays(date, termDays) : "");
+    const status = Math.abs(amount) < 0.005 ? "Paid" : balance <= 0.005 && amount > 0 ? "Paid" : balance < amount - 0.005 ? "Partial" : "Open";
+    invoices.push({
+      id: "lt-" + no, invoiceDate: date, invoiceNo: no, po: val(r, c.po).trim(), account: val(r, c.acct).trim().toUpperCase(),
+      name: val(r, c.cust).trim(), amount: amount.toFixed(2), dueDate: due, status, paidAmount: (amount - balance).toFixed(2),
+      paidDate: "", notes: "", type: amount < 0 ? "Credit" : "Invoice", updatedBy: ds.importedBy, updatedAt: ds.importedAt,
+    } as Invoice);
+  }
+  return { invoices, importedAt: ds.importedAt, file: ds.file, hasBalance };
+}
+
+/** Invoice Product Report: CustomerName, ShipDate, ItemTotal (+ product columns) */
+export async function getLtSales() {
+  const ds = await getDataset("sales").catch(() => null);
+  if (!ds) return null;
+  const h = ds.headers;
+  const c = { cust: col(h, /^customername$/i, /customer/i), date: col(h, /^shipdate$/i, /^inv(oice)?date$/i, /date/i), total: col(h, /^itemtotal$/i, /total/i, /amount/i) };
+  if (c.cust < 0 || c.date < 0 || c.total < 0) throw new Error(`Invoice Product Report: couldn't find CustomerName / ShipDate / ItemTotal (headers: ${h.join(", ")}).`);
+  return ds.rows.map((r) => ({ name: val(r, c.cust).trim(), date: isoDate(val(r, c.date)), amount: nval(r, c.total) })).filter((x) => x.name && x.date);
+}
+
 export async function getAR() {
-  const [invoices, accounts] = await Promise.all([arInvoices.list(), getAccounts().catch(() => [])]);
+  const [lt, ltSales, accounts] = await Promise.all([getInvoices(), getLtSales().catch(() => null), getAccounts().catch(() => [])]);
+  const invoices = lt?.invoices || [];
   const today = todayDenver();
   const companyByCode = new Map<string, string>();
   accounts.forEach((a) => a.codes.forEach((c) => companyByCode.set(c, a.company)));
-  const companyOf = (i: Invoice) => companyByCode.get(i.account) || (i.account === "EMP" ? "Elite Manufacturing & Packaging" : i.name || i.account || "Unassigned");
+  // Match Label Traxx customer names to portal companies (case-insensitive), else use the LT name
+  const companyByName = new Map<string, string>();
+  accounts.forEach((a) => companyByName.set(a.company.trim().toLowerCase(), a.company));
+  const nameToCompany = (n: string) => companyByName.get(n.trim().toLowerCase()) || n.trim();
+  const companyOf = (i: Invoice) => (i.name ? nameToCompany(i.name) : companyByCode.get(i.account) || i.account || "Unassigned");
 
   const rows = invoices.map((i) => {
     const bal = balanceOf(i);
@@ -95,15 +154,20 @@ export async function getAR() {
   // Sales by customer by month (replaces the "Business Insights" tab) — by invoice date
   const year = today.slice(0, 4);
   const salesMap = new Map<string, number[]>();
-  rows.filter((r) => isoDate(r.invoiceDate).startsWith(year) && r.status !== "Void").forEach((r) => {
-    const m = Number(isoDate(r.invoiceDate).slice(5, 7)) - 1;
-    const arr = salesMap.get(r.company) || Array(12).fill(0);
-    arr[m] += num(r.amount);
-    salesMap.set(r.company, arr);
+  // Sales: Invoice Product Report when imported, else the invoice list
+  const salesRows = ltSales
+    ? ltSales.map((s) => ({ company: nameToCompany(s.name), date: s.date, amount: s.amount }))
+    : rows.filter((r) => r.status !== "Void").map((r) => ({ company: r.company, date: isoDate(r.invoiceDate), amount: num(r.amount) }));
+  salesRows.filter((s) => s.date.startsWith(year)).forEach((s) => {
+    const m = Number(s.date.slice(5, 7)) - 1;
+    const arr = salesMap.get(s.company) || Array(12).fill(0);
+    arr[m] += s.amount;
+    salesMap.set(s.company, arr);
   });
 
   return {
-    rows, open,
+    rows, open, salesRows,
+    source: { invoices: lt ? { file: lt.file, importedAt: lt.importedAt, hasBalance: lt.hasBalance } : null, salesFromProductReport: !!ltSales },
     total: open.reduce((s, r) => s + r.balance, 0),
     pastDue: open.filter((r) => r.daysLate > 0).reduce((s, r) => s + r.balance, 0),
     over60: open.filter((r) => r.daysLate > 60).reduce((s, r) => s + r.balance, 0),

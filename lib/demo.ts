@@ -228,6 +228,11 @@ function demoOps(spreadsheetId: string, tab: string): string[][] | null {
       ["i4", "Finisher traceability (QR + eye readers)", "Systems & Automation", "Hugh", "Blocked", "Medium", "2026-11-25", "2027-03-31", "15", "Scan jobs on finishers, live counts.", "Waiting on Label Traxx API access.", "", "", ""],
       ["i5", "Cut time-card errors below 10%", "People", "Marvin", "In progress", "Medium", "2026-11-27", "2027-01-31", "20", "Finisher time-card error rate is ~23%.", "Review flagged cards weekly with operators.", "", "", ""]];
     if (tab === "Products") return [["key", "company", "notes", "artLink", "active", "updatedBy", "updatedAt"]];
+    if (tab === "LT Invoices") {
+      const rows = [["Imported", iso(today()), "By", "hugh@printx.net", "File", "InvoiceList.txt", "Rows", "60"], ["InvoiceNum", "InvoiceDate", "CustomerName", "CustPONum", "InvoiceTotal", "BalanceDue", "Terms"]];
+      for (let i = 0; i < 60; i++) { const amt = 500 + rnd() * 20000; const d = back(Math.floor(rnd() * 200)); const open = rnd() < 0.3; rows.push([String(9000 + i), `${Number(iso(d).slice(5, 7))}/${Number(iso(d).slice(8))}/${iso(d).slice(0, 4)}`, pick(["Elite Manufacturing & Packaging", "Gorilla Mind", "Xeela", "Jacked Factory"]), "PO-" + i, "$" + amt.toFixed(2), open ? "$" + amt.toFixed(2) : "$0.00", "Net 30"]); }
+      return rows;
+    }
     if (tab === "LT Inventory") {
       const rows = [["Imported", iso(today()), "By", "hugh@printx.net", "File", "StockReport.txt", "Rows", "12"], ["StockNum", "Description", "Width", "LengthOnHand", "Rolls", "UnitCost", "Vendor", "Reorder"]];
       ["White BOPP", "Clear BOPP", "Metallic BOPP", "White Paper", "PET Film 30\"", "Matte Laminate", "Gloss Laminate", "Soft Touch Lam"].forEach((d, i) => rows.push([`ST-${100 + i}`, d, i === 4 ? '30"' : '13"', n0(rnd() * 60000), String(1 + Math.floor(rnd() * 12)), (0.02 + rnd() * 0.08).toFixed(3), pick(["Avery", "UPM Raflatac", "Mactac"]), n0(10000)]));

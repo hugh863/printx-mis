@@ -8,7 +8,7 @@ const AGING = ["Current", "1–30", "31–60", "61–90", "90+"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Denver" }).format(new Date());
 
-export default function ARBoard({ rows: r0, customers, sales, year, accountCodes }: { rows: Inv[]; customers: Cust[]; sales: { company: string; months: number[]; total: number }[]; year: string; accountCodes: string[] }) {
+export default function ARBoard({ rows: r0, customers, sales, year, accountCodes, readOnly = false }: { rows: Inv[]; customers: Cust[]; sales: { company: string; months: number[]; total: number }[]; year: string; accountCodes: string[]; readOnly?: boolean }) {
   const [rows, setRows] = useState(r0);
   const [tab, setTab] = useState<"customers" | "invoices" | "sales">("customers");
   const [company, setCompany] = useState("");
@@ -59,7 +59,7 @@ export default function ARBoard({ rows: r0, customers, sales, year, accountCodes
         <div className="flex gap-1 border-b border-slate-200">
           {tabs.map(([k, l]) => <button key={k} onClick={() => setTab(k)} className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${tab === k ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500 hover:text-slate-800"}`}>{l}</button>)}
         </div>
-        <button className="btn-primary ml-auto" onClick={() => setForm({})}>+ Invoice</button>
+        {!readOnly && <button className="btn-primary ml-auto" onClick={() => setForm({})}>+ Invoice</button>}
       </div>
       {err && <div className="text-xs text-red-600">▲ {err}</div>}
 
@@ -101,14 +101,14 @@ export default function ARBoard({ rows: r0, customers, sales, year, accountCodes
             <table className="tbl">
               <thead><tr><th>Invoice #</th><th>Date</th><th>PO #</th><th>Customer</th><th className="text-right">Amount</th><th>Due</th><th className="text-right">Balance</th><th>Status</th><th /></tr></thead>
               <tbody>{list.slice(0, 600).map((r) => (
-                <tr key={r.id} className="cursor-pointer" onClick={() => setForm({ rec: r })}>
+                <tr key={r.id} className={readOnly ? "" : "cursor-pointer"} onClick={() => !readOnly && setForm({ rec: r })}>
                   <td className="font-mono text-xs">{r.invoiceNo}</td><td className="whitespace-nowrap text-xs">{md(r.invoiceDate)}</td><td className="text-xs">{r.po}</td>
                   <td className="text-xs">{r.name}<div className="text-[11px] text-slate-400">{r.company}</div></td>
                   <td className="text-right">{usd(r.amount)}</td>
                   <td className={`whitespace-nowrap text-xs ${r.balance && r.daysLate > 60 ? "font-semibold text-red-600" : r.balance && r.daysLate > 0 ? "text-amber-700" : ""}`}>{md(r.due)}{r.balance > 0 && r.daysLate > 0 ? ` · ${r.daysLate}d late` : ""}</td>
                   <td className="text-right font-medium">{r.balance ? usd(r.balance) : "—"}</td>
                   <td><span className={`rounded-full px-2 py-0.5 text-xs ${r.status === "Paid" ? "bg-green-100 text-green-800" : r.status === "Partial" ? "bg-amber-100 text-amber-800" : r.status === "Void" ? "bg-slate-100 text-slate-500" : "bg-brand-100 text-brand-700"}`}>{r.status || "Open"}</span></td>
-                  <td onClick={(e) => e.stopPropagation()}>{r.balance > 0 && <button className="btn px-2 py-0.5 text-xs" onClick={() => setPay({ inv: r, amount: r.balance.toFixed(2), date: today() })}>Record payment</button>}</td>
+                  <td onClick={(e) => e.stopPropagation()}>{!readOnly && r.balance > 0 && <button className="btn px-2 py-0.5 text-xs" onClick={() => setPay({ inv: r, amount: r.balance.toFixed(2), date: today() })}>Record payment</button>}</td>
                 </tr>
               ))}</tbody>
             </table>
