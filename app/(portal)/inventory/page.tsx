@@ -58,8 +58,8 @@ export default async function Inventory() {
                   const mats = plan.filter((m) => (m.section || "Other") === s && (m.byWeek[i] || 0) > 0);
                   if (!mats.length) return null;
                   return (
-                    <div key={s} className="mb-1">
-                      <div className="mb-0.5 text-[9px] font-bold uppercase tracking-wider" style={{ color: SECTION_COLORS[s] || "#64748b" }}>{s}</div>
+                    <div key={s} className="mb-1.5">
+                      <div className="-mx-2 mb-1 mt-1 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white" style={{ background: SECTION_COLORS[s] || "#64748b" }}>{s}</div>
                       {mats.map((m) => {
                         const left = leftAfter(m, i);
                         const flag = left == null ? "" : left < -1 ? "out" : left < lowFt ? "low" : "";
@@ -93,8 +93,8 @@ export default async function Inventory() {
           <div className="px-2 py-1.5">
             <div className="mb-1 grid grid-cols-12 gap-1 text-[10px] font-semibold uppercase text-slate-400"><span className="col-span-5">Material</span><span className="col-span-3 text-right">Feet</span><span className="col-span-1 text-right" title="Rolls needed">Need</span><span className="col-span-1 text-right" title="In stock (rolls)">Stock</span><span className="col-span-2 text-right" title="On order (rolls)">Order</span></div>
             {sections.map((s) => (
-              <div key={s} className="mb-1">
-                <div className="mb-0.5 text-[9px] font-bold uppercase tracking-wider" style={{ color: SECTION_COLORS[s] || "#64748b" }}>{s}</div>
+              <div key={s} className="mb-1.5">
+                <div className="-mx-2 mb-1 mt-1 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white" style={{ background: SECTION_COLORS[s] || "#64748b" }}>{s}</div>
                 {plan.filter((m) => (m.section || "Other") === s).map((m) => {
                   const flag = m.status === "short" ? "bg-red-50 text-red-700" : m.status === "low" ? "bg-amber-50 text-amber-800" : m.total ? "" : "text-slate-400";
                   return (
