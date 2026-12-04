@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Print X Machine Maintenance</title>
+<title>Machine Maintenance</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
 <style>
@@ -246,8 +246,8 @@ td.r,th.r{text-align:right}
 <div class="wrap">
   <header class="top">
     <div>
-      <h1>Print X Machine Maintenance</h1>
-      <div class="sub" id="subline">PrintX label finishing · loading…</div>
+      <h1>Machine Maintenance</h1>
+      <div class="sub" id="subline" style="display:none"></div>
     </div>
     <div class="spacer"></div>
     <nav class="tabs" id="tabs"></nav>
@@ -3353,6 +3353,66 @@ setInterval(()=>{ if(!document.hidden && !document.querySelector(".scrim")) dzLo
 document.addEventListener("visibilitychange",()=>{ if(!document.hidden && !document.querySelector(".scrim")) dzLoad(); });
 setInterval(()=>{ if(!document.hidden) dzFocusIfIdle(); }, 1500);
 // ===== end DIES-ADDON =====
+
+// ===== MIS: top summary card (PM % past week · open issues · open cases · parts ordered · parts to be ordered) =====
+function misPmWeek(){
+  const now=new Date(), d0=new Date(now.getFullYear(),now.getMonth(),now.getDate());
+  const start=new Date(d0.getTime()-6*DAY), iso=d=>d.toISOString().slice(0,10);
+  const startS=iso(new Date(start.getTime()-start.getTimezoneOffset()*60000)), endS=iso(new Date(d0.getTime()-d0.getTimezoneOffset()*60000));
+  let weekdays=0; for(let t=start.getTime(); t<=d0.getTime(); t+=DAY){ const w=new Date(t).getDay(); if(w>0&&w<6) weekdays++; }
+  const ms=new Set(machines());
+  let exp=0, done=0;
+  for (const t of S.tasks.filter(t=>ms.has(t.machine))){
+    const f=Math.max(1,+t.freqDays||1);
+    const logs=S.log.filter(l=>l.taskId===t.id && l.date);
+    const inWk=new Set(logs.filter(l=>l.date>=startS && l.date<=endS).map(l=>l.date)).size;
+    let e;
+    if (f<=1) e=weekdays;                      // daily tasks: once per working day
+    else if (f<=7) e=Math.max(1,Math.round(7/f));
+    else { const before=logs.filter(l=>l.date<startS).map(l=>l.date).sort().pop();
+           const due=before? new Date(before+"T00:00:00").getTime()+f*DAY : 0;
+           e = due<=d0.getTime() ? 1 : 0; }   // only counts if it came due this week
+    exp+=e; done+=Math.min(inWk,e);
+  }
+  return {pct: exp? done/exp*100 : 100, done, exp};
+}
+function misStat(id,label,n,sub,color){
+  return h("div",{class:"donut",id,style:"width:140px;text-align:center"},
+    h("div",{class:"dt",text:label}),
+    h("div",{style:`font-size:44px;font-weight:800;line-height:1.1;margin-top:14px;color:${n?color:"var(--good)"}`,text:String(n)}),
+    h("div",{style:"font-size:12px;margin-top:6px;color:var(--muted)",text:sub}));
+}
+function misFleetSig(){
+  const all=machines().map(machineHealth), open=all.flatMap(x=>x.open);
+  const cases=(typeof CS!=="undefined" && CS.cases ? CS.cases : []).filter(c=>String(c.status||"").toLowerCase()!=="closed").length;
+  const orders=S.orders||[];
+  const ordered=typeof casesPartsOrderedQty==="function" ? casesPartsOrderedQty() : orders.filter(o=>o.status==="ordered").length;
+  const toOrder=orders.filter(o=>!["ordered","received","cancelled","canceled"].includes(String(o.status||"").toLowerCase())).length
+    + open.filter(e=>e.partNeeded && !e.partOrdered && !orders.some(o=>o.issueId===e.id)).length;
+  const pm=misPmWeek(), na=open.filter(needsAction).length;
+  return {open:open.length, cases, ordered, toOrder, pm, na, sig:[open.length,cases,ordered,toOrder,Math.round(pm.pct),pm.done,pm.exp,na].join("|")};
+}
+function misFleet(){
+  const ft=document.getElementById("fleet-totals"); if(!ft) return;
+  const v=misFleetSig();
+  if (ft.dataset.misSig===v.sig && ft.querySelector("[data-mis-row]") && ft.children.length===2) return;
+  const st=statusOf(v.pm.pct);
+  const row=h("div",{"data-mis-row":"1",style:"display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start"},
+    h("div",{class:"donut",id:"fleet-pm",style:"width:140px;text-align:center"}, h("div",{class:"dt",text:"PM (past 7 days)"}), (()=>{ const r=ring(v.pm.pct,96), t=r.querySelector("text"); if(t) t.textContent=Math.round(v.pm.pct)+"%"; return r; })(),
+      h("div",{style:`font-size:12px;margin-top:4px;color:var(--${st.k});font-weight:600`,text:`${v.pm.done} of ${v.pm.exp} done`})),
+    misStat("fleet-issues","Open Issues",v.open,"Not resolved","var(--bad)"),
+    misStat("fleet-cases","Open Cases",v.cases,"With vendors","var(--cyan)"),
+    misStat("fleet-parts-ordered","Parts Ordered",v.ordered,"On order","var(--warn)"),
+    misStat("fleet-parts-needed","Parts To Be Ordered",v.toOrder,"Not ordered yet","var(--bad)"),
+    v.na?h("div",{class:"nabar",style:"align-self:center;margin:0",text:`⚠ ${v.na} issue${v.na>1?"s":""} need action`}):null);
+  misBusy=true;
+  ft.dataset.misSig=v.sig;
+  ft.replaceChildren(h("h2",{text:"Machine Maintenance"}), row);
+  misBusy=false;
+}
+let misBusy=false, misQueued=false;
+new MutationObserver(()=>{ if(misBusy||misQueued) return; misQueued=true; requestAnimationFrame(()=>{ misQueued=false; try{ misFleet(); }catch(e){ console.error(e); } }); })
+  .observe(document.getElementById("main")||document.body,{childList:true,subtree:true});
 init();
 })();
 </script>
