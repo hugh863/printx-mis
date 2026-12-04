@@ -9,7 +9,7 @@ function Login() {
     <div className="min-h-screen grid place-items-center bg-gradient-to-br from-brand-900 to-brand-600 p-6">
       <div className="card w-full max-w-sm p-8 text-center">
         <div className="text-2xl font-bold tracking-tight text-brand-900">Print X</div>
-        <div className="text-sm text-slate-500 mb-6">MIS</div>
+        <div className="text-sm text-slate-500 mb-6">Business Intelligence</div>
         {err && (
           <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
             {err === "AccessDenied" ? "Sign in with your printx.net Google account." : <>Sign-in failed. Try again.<div className="mt-1 text-xs opacity-70">Error code: {err}{err === "OAuthCallback" ? " — check GOOGLE_CLIENT_SECRET" : err === "Configuration" ? " — check NEXTAUTH_SECRET / NEXTAUTH_URL" : ""}</div></>}

@@ -1,7 +1,7 @@
 import "./globals.css";
 import type { Metadata } from "next";
 
-export const metadata: Metadata = { title: "Print X MIS", description: "Print X MIS — management information & BI" };
+export const metadata: Metadata = { title: "Print X Business Intelligence", description: "Print X Business Intelligence" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
