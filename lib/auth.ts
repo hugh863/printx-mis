@@ -2,7 +2,8 @@ import type { NextAuthOptions } from "next-auth";
 import GoogleProvider from "next-auth/providers/google";
 import { getServerSession } from "next-auth";
 import { redirect } from "next/navigation";
-import { ALLOWED_DOMAIN, pagesFor, roleFor, type PageKey, type Role } from "./access";
+import { ALLOWED_DOMAIN, pagesFor, type PageKey, type Role } from "./access";
+import { resolveAccess, touchUser } from "./users";
 import { DEMO } from "./config";
 
 export const authOptions: NextAuthOptions = {
@@ -20,10 +21,12 @@ export const authOptions: NextAuthOptions = {
       const email = (profile as any)?.email || user?.email;
       const hd = (profile as any)?.hd;
       if (!email || hd !== ALLOWED_DOMAIN) return false;
-      return !!roleFor(email);
+      const ok = !!(await resolveAccess(email));
+      if (ok) await touchUser(email, (profile as any)?.name || user?.name || "");
+      return ok;
     },
     async jwt({ token }) {
-      token.role = roleFor(token.email);
+      token.role = (await resolveAccess(token.email))?.role || null;
       return token;
     },
     async session({ session, token }) {
@@ -43,9 +46,9 @@ export async function requireUser(page?: PageKey): Promise<PortalUser> {
   }
   const session = await getServerSession(authOptions);
   const email = session?.user?.email;
-  const role = roleFor(email);
-  if (!email || !role) redirect("/login");
-  const pages = pagesFor(role, email);
+  const access = await resolveAccess(email);
+  if (!email || !access) redirect("/login");
+  const { role, pages } = access;
   if (page && !pages.includes(page)) redirect("/?denied=" + page);
   return { email, name: session?.user?.name || email, role, pages };
 }

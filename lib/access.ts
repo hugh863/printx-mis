@@ -5,7 +5,7 @@ export type PageKey =
   | "orders" | "prepress" | "urgent" | "shipping"
   | "production" | "capacity" | "quality" | "people" | "maintenance" | "press-issues" | "dies" | "inventory"
   | "cash" | "finance" | "sales" | "ar" | "ap" | "jobcost" | "imports"
-  | "initiatives";
+  | "initiatives" | "users";
 
 const ALL: Role[] = ["admin", "manager", "operator"];
 const MGR: Role[] = ["admin", "manager"];
@@ -34,7 +34,15 @@ export const PAGES: { key: PageKey; href: string; label: string; group: string; 
   { key: "jobcost", href: "/accounting/job-cost", label: "Job Costing", group: "Accounting", roles: ADM },
   { key: "imports", href: "/accounting/imports", label: "Imports & Migration", group: "Accounting", roles: ADM },
   { key: "initiatives", href: "/initiatives", label: "Initiatives", group: "Strategy", roles: MGR },
+  { key: "users", href: "/admin/users", label: "Users & Access", group: "Admin", roles: ADM },
 ];
+
+/** The owner is always an admin with every page, so nobody can be locked out by mistake. */
+export const OWNER_EMAIL = (process.env.OWNER_EMAIL || "hugh@printx.net").toLowerCase();
+
+export function defaultPages(role: Role): PageKey[] {
+  return PAGES.filter((p) => p.roles.includes(role)).map((p) => p.key);
+}
 
 const list = (v?: string) => (v || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
 

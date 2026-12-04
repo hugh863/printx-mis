@@ -29,22 +29,22 @@ export function defineTable<K extends string>(tab: string, fields: readonly K[])
     async list(): Promise<Rec[]> {
       return (await rows()).map((x) => x.rec);
     },
-    async insert(o: Partial<Rec>, user: string): Promise<string> {
+    async insert(o: Partial<Rec>, user: string, opt?: { silent?: boolean }): Promise<string> {
       need();
       await ensureTab(SHEETS.portal, tab, headers);
       const id = o.id || newId();
       await appendRow(SHEETS.portal, tab, toRow({ ...o, id } as Partial<Rec>));
-      await audit(user, `${tab}.create`, id, "", summary(o));
+      if (!opt?.silent) await audit(user, `${tab}.create`, id, "", summary(o));
       return id;
     },
-    async update(id: string, patch: Partial<Rec>, user: string) {
+    async update(id: string, patch: Partial<Rec>, user: string, opt?: { silent?: boolean }) {
       need();
       const hit = (await rows()).find((x) => x.rec.id === id);
       if (!hit) throw new Error("Record not found — it may have been deleted. Refresh and try again.");
       const next = { ...hit.rec, ...patch, id } as Rec;
       await updateRow(SHEETS.portal, tab, hit.row, toRow(next));
       const changed = Object.keys(patch).filter((k) => (hit.rec as any)[k] !== (patch as any)[k]);
-      await audit(user, `${tab}.update`, id, changed.map((k) => `${k}=${(hit.rec as any)[k]}`).join("; "), changed.map((k) => `${k}=${(patch as any)[k]}`).join("; "));
+      if (!opt?.silent) await audit(user, `${tab}.update`, id, changed.map((k) => `${k}=${(hit.rec as any)[k]}`).join("; "), changed.map((k) => `${k}=${(patch as any)[k]}`).join("; "));
     },
     async remove(id: string, user: string) {
       need();
