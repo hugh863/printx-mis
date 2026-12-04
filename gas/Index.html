@@ -3380,7 +3380,7 @@ function misStat(id,label,n,sub,color){
   return h("div",{class:"donut",id,style:"width:140px;text-align:center"},
     h("div",{class:"dt",text:label}),
     h("div",{style:`font-size:44px;font-weight:800;line-height:1.1;margin-top:14px;color:${n?color:"var(--good)"}`,text:String(n)}),
-    h("div",{style:"font-size:12px;margin-top:6px;color:var(--muted)",text:sub}));
+    sub?h("div",{style:"font-size:12px;margin-top:6px;color:var(--muted)",text:sub}):null);
 }
 function misFleetSig(){
   const all=machines().map(machineHealth), open=all.flatMap(x=>x.open);
@@ -3400,10 +3400,10 @@ function misFleet(){
   const row=h("div",{"data-mis-row":"1",style:"display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start"},
     h("div",{class:"donut",id:"fleet-pm",style:"width:140px;text-align:center"}, h("div",{class:"dt",text:"PM (past 7 days)"}), (()=>{ const r=ring(v.pm.pct,96), t=r.querySelector("text"); if(t) t.textContent=Math.round(v.pm.pct)+"%"; return r; })(),
       h("div",{style:`font-size:12px;margin-top:4px;color:var(--${st.k});font-weight:600`,text:`${v.pm.done} of ${v.pm.exp} done`})),
-    misStat("fleet-issues","Open Issues",v.open,"Not resolved","var(--bad)"),
-    misStat("fleet-cases","Open Cases",v.cases,"With vendors","var(--cyan)"),
+    misStat("fleet-issues","Open Issues",v.open,"","var(--bad)"),
+    misStat("fleet-cases","Open Cases",v.cases,"","var(--cyan)"),
     misStat("fleet-parts-ordered","Parts Ordered",v.ordered,"On order","var(--warn)"),
-    misStat("fleet-parts-needed","Parts To Be Ordered",v.toOrder,"Not ordered yet","var(--bad)"),
+    misStat("fleet-parts-needed","Parts To Be Ordered",v.toOrder,"","var(--bad)"),
     v.na?h("div",{class:"nabar",style:"align-self:center;margin:0",text:`⚠ ${v.na} issue${v.na>1?"s":""} need action`}):null);
   misBusy=true;
   ft.dataset.misSig=v.sig;
