@@ -3404,7 +3404,7 @@ function misFleet(){
     misStat("fleet-cases","Open Cases",v.cases,"","var(--cyan)"),
     misStat("fleet-parts-ordered","Parts Ordered",v.ordered,"On order","var(--warn)"),
     misStat("fleet-parts-needed","Parts To Be Ordered",v.toOrder,"","var(--bad)"),
-    v.na?h("div",{class:"nabar",style:"align-self:center;margin:0",text:`⚠ ${v.na} issue${v.na>1?"s":""} need action`}):null);
+    null);
   misBusy=true;
   ft.dataset.misSig=v.sig;
   ft.replaceChildren(h("h2",{text:"Machine Maintenance"}), row);
