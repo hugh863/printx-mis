@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 
 type Item = { id: string; vendor: string; category: string; family: string; material: string; itemNo: string; description: string; price: string; unit: string; msiEquiv: string; quoteDate: string; notes: string };
@@ -25,12 +25,6 @@ export default function VendorsBoard({ vendors, categories, today }: { vendors: 
   const others = vendors.filter((v) => !v.items.length);
   const shown = supply.map((v) => ({ ...v, items: v.items.filter(match) })).filter((v) => v.items.length);
   const all = vendors.flatMap((v) => v.items);
-  const families = useMemo(() => {
-    const m = new Map<string, Item[]>();
-    all.filter(match).filter((i) => i.price !== "" && i.family).forEach((i) => { const k = `${i.family}|${i.unit}`; m.set(k, [...(m.get(k) || []), i]); });
-    return [...m.entries()].map(([k, its]) => ({ family: k.split("|")[0], unit: k.split("|")[1], its: its.sort((a, b) => Number(a.price) - Number(b.price)), vendors: new Set(its.map((i) => i.vendor)).size }))
-      .filter((f) => f.vendors > 1).sort((a, b) => b.its.length - a.its.length);
-  }, [all, cat, q]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const counts = categories.map((c) => ({ c, n: all.filter((i) => i.category === c).length })).filter((x) => x.n);
   const save = async (table: string, action: string, id: string | undefined, data: any) => {
@@ -59,27 +53,6 @@ export default function VendorsBoard({ vendors, categories, today }: { vendors: 
         <button className="btn-primary" onClick={() => setEdit({ category: cat === "All" ? "Label stock" : cat, unit: "MSI", quoteDate: today })}>+ Item</button>
       </div>
 
-      {families.length > 0 && (
-        <section className="card p-4">
-          <div className="mb-2 flex items-baseline gap-2"><h2 className="font-semibold">Price comparison</h2><span className="text-xs text-slate-500">Same material from more than one vendor — lowest price first</span></div>
-          <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
-            {families.map((f) => {
-              const lo = Number(f.its[0].price), hi = Number(f.its[f.its.length - 1].price);
-              return (
-                <div key={f.family + f.unit} className="rounded-lg border border-slate-200 p-3">
-                  <div className="mb-1.5 text-sm font-semibold">{f.family} <span className="font-normal text-slate-400">· per {f.unit}</span></div>
-                  {f.its.map((i, n) => (
-                    <button key={i.id} onClick={() => setEdit(i)} className="mb-1 block w-full text-left">
-                      <div className="flex items-center justify-between text-xs"><span className="truncate"><b>{i.vendor}</b> · {i.material}{i.itemNo ? ` (${i.itemNo})` : ""}</span><span className={`ml-2 shrink-0 tabular-nums font-semibold ${n === 0 ? "text-green-700" : ""}`}>{price(i)}{n > 0 && lo > 0 ? <span className="ml-1 font-normal text-slate-400">+{Math.round(((Number(i.price) - lo) / lo) * 100)}%</span> : <span className="ml-1 font-normal text-green-700">lowest</span>}</span></div>
-                      <div className="mt-0.5 h-1.5 rounded bg-slate-100"><div className="h-full rounded" style={{ width: `${hi ? (Number(i.price) / hi) * 100 : 0}%`, background: n === 0 ? "#16a34a" : "#94a3b8" }} /></div>
-                    </button>
-                  ))}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
 
       <div className="grid gap-4 xl:grid-cols-2">
         {shown.map((v) => (
@@ -125,7 +98,7 @@ export default function VendorsBoard({ vendors, categories, today }: { vendors: 
         </details>
       )}
 
-      {edit && <ItemForm item={edit} vendors={vendors.map((v) => v.name)} categories={categories} families={[...new Set(all.map((i) => i.family).filter(Boolean))]} onClose={() => setEdit(null)} save={save} />}
+      {edit && <ItemForm item={edit} vendors={vendors.map((v) => v.name)} categories={categories} onClose={() => setEdit(null)} save={save} />}
       {contact && <ContactForm name={contact.name} c={contact.c} onClose={() => setContact(null)} save={save} />}
     </div>
   );
@@ -143,7 +116,7 @@ function Modal({ title, children, onClose }: { title: string; children: React.Re
   );
 }
 
-function ItemForm({ item, vendors, categories, families, onClose, save }: { item: Partial<Item>; vendors: string[]; categories: string[]; families: string[]; onClose: () => void; save: (t: string, a: string, id: string | undefined, d: any) => Promise<void> }) {
+function ItemForm({ item, vendors, categories, onClose, save }: { item: Partial<Item>; vendors: string[]; categories: string[]; onClose: () => void; save: (t: string, a: string, id: string | undefined, d: any) => Promise<void> }) {
   const [f, setF] = useState<Partial<Item>>(item);
   const [busy, setBusy] = useState(false), [err, setErr] = useState("");
   const set = (k: keyof Item) => (e: any) => setF({ ...f, [k]: e.target.value });
@@ -158,7 +131,7 @@ function ItemForm({ item, vendors, categories, families, onClose, save }: { item
         {I("vendor", "Vendor", { list: "vend-list" })}<datalist id="vend-list">{vendors.map((v) => <option key={v} value={v} />)}</datalist>
         <label className="text-sm">Category<select className="input mt-1 w-full" value={f.category || ""} onChange={set("category")}>{categories.map((c) => <option key={c}>{c}</option>)}</select></label>
         {I("material", "Material")}
-        {I("family", "Compare as (family)", { list: "fam-list", placeholder: "e.g. White BOPP" })}<datalist id="fam-list">{families.map((v) => <option key={v} value={v} />)}</datalist>
+        
         {I("itemNo", "Vendor item #")}
         {I("quoteDate", "Quote date", { type: "date" })}
         <div className="grid grid-cols-2 gap-2">{I("price", "Price", { inputMode: "decimal" })}<label className="text-sm">Per<select className="input mt-1 w-full" value={f.unit || "MSI"} onChange={set("unit")}>{UNITS.map((u) => <option key={u}>{u}</option>)}</select></label></div>
