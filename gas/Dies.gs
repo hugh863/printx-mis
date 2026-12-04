@@ -222,7 +222,31 @@ function diesDelete(id, by) {
  * action: '' / 'lookup' (default), 'inuse' (Move to In Use), 'instock' (Move to In Stock).
  * Returns {found:false, code} or {found:true, die, copy?, action?, registered?, bare?, retired?, unchanged?}.
  */
+/**
+ * MIS (Dec 2026 process): one copy of each die is in use; backups (2nd / 3rd copies) carry QR labels.
+ * Scanning a backup into use automatically retires the copy that was in use (its life is recorded).
+ */
 function diesScan(code, action, machine, opts) {
+  var res = diesScanCore_(code, action, machine, opts);
+  if (!res || res.action !== 'inuse' || res.unchanged || !res.die || !res.copy) return res;
+  var ss = diesSs_(), d = diesRead_(ss).byId[res.die.id];
+  if (!d) return res;
+  var others = (d.copies || []).filter(function (c) { return c.status === DIES_OUT && c.id !== res.copy.id; });
+  var retired = [];
+  others.forEach(function (c) {
+    // Only lives that began with a scan into use count toward lifespan (dies already in use before this process have no known start)
+    diesRetireCopy(d.id, { copyId: c.id, replaced: false, reason: 'Replaced by ' + res.copy.code, by: (opts && opts.by) || '', noLife: c.via !== 'scan' });
+    retired.push(c.code);
+  });
+  if (retired.length) {
+    res.retired = retired;
+    res.data = diesList();
+    res.die = diesPublic_(diesRead_(diesSs_()).byId[d.id]);
+  }
+  return res;
+}
+
+function diesScanCore_(code, action, machine, opts) {
   var c = diesClean_(code);
   if (!c) throw new Error('Nothing was scanned.');
   opts = opts || {};
@@ -534,10 +558,10 @@ function diesRetireCopy(id, opts) {
     if (!cp) throw new Error('No copy to retire — add or scan one in first.');
     if (cp.status === DIES_RETIRED) throw new Error('Copy ' + cp.code + ' is already retired.');
     var retired = diesDay_(opts.retired) || now.date;
-    var start = diesDay_(opts.inService) || cp.inService || '';
+    var start = opts.noLife ? '' : (diesDay_(opts.inService) || cp.inService || '');
     if (start && start > retired) throw new Error('In-service date is after the retire date.');
     var days = start ? diesDaysBetween_(start, retired) : null;
-    var ltFt = cur.curFt > 0 ? cur.curFt : null, ltHrs = cur.curHrs > 0 ? cur.curHrs : null;
+    var ltFt = !opts.noLife && cur.curFt > 0 ? cur.curFt : null, ltHrs = !opts.noLife && cur.curHrs > 0 ? cur.curHrs : null;
     var life = {
       id: 'L' + Utilities.getUuid().replace(/-/g, '').slice(0, 10).toUpperCase(), dieId: cur.id, code: cp.code, dieNo: cur.dieNo, copy: cp.n, copyCode: cp.code,
       inService: start, retired: retired, days: days,
@@ -1057,7 +1081,7 @@ function diesMoveCopy_(ss, die, cp, target, machine, who, now, via, note) {
   var rec = { id: cp.id, dieId: die.id, code: cp.code, dieNo: die.dieNo, n: cp.n, status: next,
     firstScanned: cp.firstScanned || now.stamp, lastScanned: now.stamp,
     lastMachine: diesClean_(machine) || cp.lastMachine || '',
-    inService: next === DIES_OUT ? (cp.inService || now.date) : cp.inService,
+    inService: next === DIES_OUT ? ((via || 'scan') === 'scan' ? now.date : (cp.inService || now.date)) : cp.inService, // MIS: a scan into use starts a new life
     by: who, via: via || 'scan', note: note || '', _row: cp._row };
   diesWriteCopy_(ss, rec);
   var after = diesRead_(ss).byId[die.id];

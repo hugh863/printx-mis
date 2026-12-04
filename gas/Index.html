@@ -250,6 +250,7 @@ td.r,th.r{text-align:right}
 #dz-list .dz-table td.dz-life{white-space:nowrap}
 #dz-list .dz-table .acts{text-align:right;width:1%!important}
 #dz-list .dz-table th{font-size:11px;letter-spacing:.02em}
+/* MIS: manufacturer / type not used for now */ .dz-mfrcol{display:none!important}
 </style>
 </head>
 <body>
@@ -2670,7 +2671,7 @@ dieOrdersLoad();
 // ===== end DIE-ORDERS-ADDON =====
 // ===== DIES-ADDON js v3.4 =====
 const DZ = {dies:[], copies:[], log:[], lives:[], types:[], mfrTypes:{}, ltShift:-2, loaded:false, err:null, busy:false, q:"", fQty:"", sel:new Set(),
-  scan:{mode:"lookup", machine:"", sound:true, last:null, recent:[], el:null, q:Promise.resolve()}, lt:null};
+  scan:{mode:"inuse", machine:"", sound:true, last:null, recent:[], el:null, q:Promise.resolve()}, lt:null};
 const dzHasSP = () => typeof spQrSvg==="function" && typeof spC128Svg==="function";
 const dzKey = v => String(v==null?"":v).replace(/[\u0000-\u001f\u007f]/g,"").trim().toUpperCase();
 const dzClean = v => String(v==null?"":v).replace(/[\u0000-\u001f\u007f]/g,"").trim();
@@ -2725,14 +2726,17 @@ function dzCopyChip(c){ return h("span",{class:"chip "+(c.status==="In"?"good":c
 function dzSorted(list){ return list.slice().sort((a,b)=>{ const x=parseFloat(a.dieNo), y=parseFloat(b.dieNo);
   if(isFinite(x)&&isFinite(y)&&x!==y) return x-y; return String(a.dieNo).localeCompare(String(b.dieNo),undefined,{numeric:true}); }); }
 function dzLifeLine(d){
-  const cur=[d.curFt?dzFt(d.curFt):"", d.curHrs?dzHrs(d.curHrs):""].filter(Boolean).join(" · ");
+  // MIS: a life starts when a copy is scanned into use and ends when its replacement is scanned in
+  const inUse=(DZ.copies||[]).filter(c=>c.dieId===d.id && /^out$/i.test(c.status||"") && c.via==="scan" && c.inService);
+  const days=inUse.length? Math.max(0, Math.round((Date.now()-new Date(inUse[0].inService+"T00:00:00").getTime())/86400000)) : null;
+  const cur=days==null?"":[`${days} day${days===1?"":"s"}`, d.curFt?dzFt(d.curFt):""].filter(Boolean).join(" · ");
   const last=d.lives?[d.lastFt!=null?dzFt(d.lastFt):"", d.lastDays!=null?`${d.lastDays} days`:"", d.lastHrs!=null?dzHrs(d.lastHrs):""].filter(Boolean).join(" · "):"";
-  const avg=d.lives?[d.avgFt!=null?dzFt(d.avgFt):"", d.avgDays!=null?`${d.avgDays} days`:"", d.avgHrs!=null?dzHrs(d.avgHrs):""].filter(Boolean).join(" · "):"";
+  const avg=d.lives?[d.avgDays!=null?`${d.avgDays} days`:"", d.avgFt!=null?dzFt(d.avgFt):""].filter(Boolean).join(" · "):"";
   return {cur,last,avg};
 }
 
 // ---- scan panel (one persistent element, so the 60-second refresh never eats a half-typed scan) ----
-const DZ_MODES={lookup:"Look up (then choose)", inuse:"Rapid: Move to In Use", out:"Rapid: Out (confirm)"};
+const DZ_MODES={inuse:"Put into use (retires the old one)", lookup:"Look up (then choose)", out:"Rapid: Out (confirm)"};
 function dzScanPanel(){
   const sc=DZ.scan;
   if(sc.el && sc.el.isConnected) return sc.el;
@@ -2842,7 +2846,7 @@ async function dzHandleScan(code){
     const copy=res.copy;
     let msg=res.msg||"";
     if(res.registered && !msg) msg=`Registered ${copy&&copy.code||code} as ${dzStatusLabel(copy&&copy.status)}. In stock ${d.qty} · In use ${d.inUse}.`;
-    else if(res.action==="inuse" && !res.unchanged) msg=`Moved ${copy&&copy.code||""} to In Use. In stock ${d.qty} · In use ${d.inUse}.`;
+    else if(res.action==="inuse" && !res.unchanged) msg=`${copy&&copy.code||""} is now in use${res.retired&&res.retired.length?` — retired ${res.retired.join(", ")}`:""}. Backups in stock: ${d.qty}.`;
     else if(res.action==="instock" && !res.unchanged) msg=`Moved ${copy&&copy.code||""} to In Stock. In stock ${d.qty} · In use ${d.inUse}.`;
     sc.last={kind:res.unchanged?"found":"done",id:d.id,copy:copy,msg:msg||undefined};
     dzFeedback(!res.retired); dzRefresh();
@@ -2950,7 +2954,7 @@ function dzTable(list, onSel){
       h("td",null, h("b",{text:d.dieNo})),
       h("td",{class:"num",text:d.size||"—"}), h("td",{class:"r num",text:String(d.inUse||0)}), h("td",{class:"r num",text:String(d.qty)}),
       h("td",{class:"r num",text:dzFmtN(d.around)}), h("td",{class:"r num",text:dzFmtN(d.across)}),
-      h("td",null, mf), h("td",null, ty), h("td",{text:d.location||"—"}),
+      h("td",{class:"dz-mfrcol"}, mf), h("td",{class:"dz-mfrcol"}, ty), h("td",{class:"dz-mfrcol",text:d.location||"—"}),
       h("td",{class:"dz-life",title:life.last?`Last life: ${life.last}`:""}, life.avg?h("div",{text:`Avg ${life.avg}`}):null, life.cur?h("div",{class:"faint",text:`Now ${life.cur}`}):null, !life.avg&&!life.cur?h("span",{class:"faint",text:"—"}):null),
       h("td",{class:"dz-gap"}), dzActs(d)));
   });
@@ -2959,7 +2963,7 @@ function dzTable(list, onSel){
   return h("table",{class:"dz-table"},
     h("thead",null,h("tr",null, h("th",{class:"ck",title:"Tick dies to print labels for just those"},all), h("th",{text:"Code"}), h("th",{text:"Die #"}), h("th",{text:"Size"}),
       h("th",{class:"r",text:"In Use"}), h("th",{class:"r",text:"In Stock"}), h("th",{class:"r",text:"Around"}), h("th",{class:"r",text:"Across"}),
-      h("th",{text:"Manufacturer"}), h("th",{text:"Type"}), h("th",{text:"Location"}), h("th",{text:"Life"}), h("th",{class:"dz-gap"}), h("th"))), tb);
+      h("th",{class:"dz-mfrcol",text:"Manufacturer"}), h("th",{class:"dz-mfrcol",text:"Type"}), h("th",{class:"dz-mfrcol",text:"Location"}), h("th",{text:"Lifespan",title:"Avg = average days a copy stays in use (from being scanned in until its replacement is scanned in). Now = days the current copy has been in use."}), h("th",{class:"dz-gap"}), h("th"))), tb);
 }
 function dzStatus(){
   if (DZ.err) return h("div",{class:"banner err",text:DZ.err});
@@ -2993,7 +2997,7 @@ function dzView(){
       h("span",{class:"muted",style:"font-size:13px",text:`${DZ.dies.length} dies · `}),
       h("span",{class:"chip "+(inN?"good":"info"),text:`${inN} in stock`}),
       h("span",{class:"chip "+(useN?"warn":"info"),text:`${useN} in use`}),
-      imp, h("button",{class:"btn small",onclick:dzOpenTypes,text:"Manufacturers & types…"}),
+      imp,
       h("button",{class:"btn primary small",onclick:()=>dzOpenEdit(null),text:"+ Add die"})),
     h("div",{class:"dz-tools"}, q, fQty, lblBtn, clrBtn),
     dzStatus(), listBox,
@@ -3423,6 +3427,51 @@ function misFleet(){
 let misBusy=false, misQueued=false;
 new MutationObserver(()=>{ if(misBusy||misQueued) return; misQueued=true; requestAnimationFrame(()=>{ misQueued=false; try{ misFleet(); }catch(e){ console.error(e); } }); })
   .observe(document.getElementById("main")||document.body,{childList:true,subtree:true});
+
+// ===== MIS: Dies summary widgets (inventory · on order · backups) =====
+function misDieStats(){
+  const active=(DZ.copies||[]).filter(c=>String(c.status||"").toLowerCase()!=="retired");
+  const inStock=active.filter(c=>/^in$/i.test(c.status||"")).length, inUse=active.filter(c=>/^out$/i.test(c.status||"")).length;
+  const open=(DO.orders||[]).filter(o=>String(o.status||"").toLowerCase()==="ordered");
+  const onOrderQty=open.reduce((n,o)=>n+(Number(o.qty)||1),0);
+  const backups=active.filter(c=>Number(c.n)>=2).sort((a,b)=>String(a.dieNo).localeCompare(String(b.dieNo),undefined,{numeric:true})||a.n-b.n);
+  const dieNos=new Set(active.map(c=>String(c.dieNo)));
+  return {total:active.length, dieNos:dieNos.size, inStock, inUse, open, onOrderQty, backups};
+}
+function misPopup(title, rows, headers){
+  const scrim=h("div",{class:"scrim",style:"position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:9999;display:flex;align-items:flex-start;justify-content:center;padding:60px 16px;overflow:auto",onclick:e=>{ if(e.target===scrim) scrim.remove(); }});
+  const tb=h("tbody");
+  rows.forEach(r=>tb.append(h("tr",null,...r.map(v=>h("td",{style:"padding:6px 10px;border-top:1px solid var(--line)",text:v==null||v===""?"—":String(v)})))));
+  scrim.append(h("div",{class:"card",style:"max-width:720px;width:100%;margin:0"},
+    h("div",{style:"display:flex;align-items:center;margin-bottom:8px"}, h("h2",{style:"margin:0",text:title}), h("button",{class:"btn small",style:"margin-left:auto",text:"Close",onclick:()=>scrim.remove()})),
+    rows.length? h("table",{style:"width:100%;border-collapse:collapse;font-size:14px"}, h("thead",null,h("tr",null,...headers.map(x=>h("th",{style:"text-align:left;padding:6px 10px;font-size:11px;text-transform:uppercase;color:var(--muted)",text:x})))), tb)
+      : h("div",{class:"empty",text:"None right now."})));
+  document.body.append(scrim);
+}
+function misDieTile(id,label,n,sub,onclick){
+  const el=h(onclick?"button":"div",{class:"card",id,style:"flex:1;min-width:180px;margin:0;text-align:left;cursor:"+(onclick?"pointer":"default")+";border:1px solid var(--line);font:inherit",onclick:onclick||null},
+    h("div",{style:"font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)",text:label}),
+    h("div",{class:"mis-n",style:"font-size:34px;font-weight:800;margin-top:6px",text:String(n)}),
+    h("div",{class:"mis-sub",style:"font-size:12px;color:var(--muted);margin-top:2px",text:sub+(onclick?" · click for list":"")}));
+  return el;
+}
+function misDieSummary(){
+  const v=misDieStats();
+  const box=h("section",{id:"mis-die-summary",style:"display:flex;gap:14px;flex-wrap:wrap;margin-bottom:14px"},
+    misDieTile("mis-dz-total","Dies in inventory",v.total,`${v.inStock} in stock · ${v.inUse} in use · ${v.dieNos} die #s`),
+    misDieTile("mis-dz-order","Dies on order",v.onOrderQty,`${v.open.length} open order${v.open.length===1?"":"s"}`,()=>{
+      const o=misDieStats().open.slice().sort((a,b)=>String(a.dieNo).localeCompare(String(b.dieNo),undefined,{numeric:true}));
+      misPopup("Dies on order", o.map(x=>[x.dieNo, x.qty, x.vendor, x.orderNo, String(x.orderedAt||"").slice(0,10), x.expectedShip]), ["Die #","Qty","Vendor","Order #","Ordered","Est. ship"]); }),
+    misDieTile("mis-dz-backup","Backup dies",v.backups.length,"2nd & 3rd copies",()=>{
+      const b=misDieStats().backups;
+      misPopup("Backup dies", b.map(c=>[c.dieNo, c.n===2?"Secondary":c.n===3?"Tertiary":`Copy ${c.n}`, c.code, /^in$/i.test(c.status||"")?"In stock":"In use"]), ["Die #","Backup","Copy code","Status"]); }));
+  return box;
+}
+if (typeof dzView==="function"){
+  const _misDzView=dzView;
+  dzView=function(){ const f=_misDzView(); try{ f.prepend(misDieSummary()); }catch(e){ console.error(e); } return f; };
+}
+setInterval(()=>{ const box=document.getElementById("mis-die-summary"); if(!box) return; try{ box.replaceWith(misDieSummary()); }catch(e){} }, 3000);
 init();
 })();
 </script>

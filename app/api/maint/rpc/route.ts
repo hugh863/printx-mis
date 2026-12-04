@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/apiAuth";
 import { runGas, PUBLIC_FNS } from "@/lib/gas/runtime";
 import { DEMO } from "@/lib/config";
+import { syncDieLife } from "@/lib/dieLife";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,6 +21,8 @@ export async function POST(req: Request) {
   chain = run.catch(() => {});
   try {
     const result = await run;
+    // New Label Traxx runs → credit footage to the dies they ran on
+    if (b.fn === "importRuns") await (chain = chain.then(() => syncDieLife()).catch((e) => console.error("die life", e)));
     return NextResponse.json({ ok: true, result: result === undefined ? null : result });
   } catch (e: any) {
     const msg = String(e?.message || e);

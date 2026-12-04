@@ -76,3 +76,9 @@ The full Print X Machine Maintenance app runs inside the MIS, on the same Google
 - `lib/gas/runtime.ts` is a small Apps Script runtime (SpreadsheetApp, Session, Utilities, etc.) backed by the Sheets API; `/api/maint/rpc` runs the page's `google.script.run` calls through it.
 - `/maintenance` shows everything except Dies and Spare Parts; `/dies` (Dies & Tooling) shows Dies, Die Orders and Spare Parts.
 - Needs: the MIS service account as **Editor** on "Print X Machine Maintenance"; `MAINT_RELAY_URL` + `MAINT_RELAY_SECRET` (from the old Apps Script project's Script Properties) for vendor Cases email; `RESEND_API_KEY` for part-order emails. Other script properties live in the sheet's "Script Properties" tab.
+
+## Dies: K+B order emails and die life
+
+- **Order emails → Die Orders** (`lib/dieOrderMail.ts`, hourly via `vercel.json` → `/api/cron/die-orders`): reads Kocher+Beck "Order Confirmation" emails (PDF attachment, "Text on Die" = die #) from `DIE_ORDER_MAILBOXES` (default maintenance@printx.net) and logs each die as an open order once. Needs Gmail API enabled in the Print X MIS Cloud project and domain-wide delegation for the MIS service account with scope `https://www.googleapis.com/auth/gmail.readonly`. Admins can run it now at `/api/cron/die-orders` (`?dry=1` to preview).
+- **Swap rule:** scanning a backup copy into use retires the copy that was in use. A lifespan runs from a copy's scan into use until its replacement is scanned in (copies already in use before this have no known start, so they don't count).
+- **Footage per die:** Label Traxx finisher runs are credited to the die on that ticket (Production Schedule DIE column) after each runs import and hourly (`lib/dieLife.ts`).
