@@ -180,3 +180,9 @@ body { @apply bg-slate-100 text-slate-800 antialiased; font-feature-settings: "t
 .vz-ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vz-grid-2 > *, .vz-grid-3 > *, .vz-grid-3-1 > *, .vz-kpis > * { min-width: 0; }
 .vz-tabs-list { overflow-x: auto; }
+
+/* Full-width page (ignores the 1500px content cap) — used by Material Inventory */
+@media (min-width: 1024px) {
+  .fullbleed { width: calc(100vw - 15rem - 3rem); margin-left: calc(50% - (100vw - 15rem - 3rem) / 2); }
+}
+.inv-grid { font-size: clamp(11px, 0.72vw, 15px); min-height: calc(100vh - 150px); }
