@@ -241,6 +241,16 @@ td.r,th.r{text-align:right}
 @media print{body.sp-printing>*:not(#sp-print){display:none!important} body.sp-printing #sp-print{display:block!important} body.sp-printing{background:#fff}}
 </style>
 <style>/* MIS: issues and cases are entered on the Machine Schedule portal */ #logIssueBtn{display:none!important}</style>
+<style>/* MIS: dies table fits the narrower BI page (auto column widths, no spacer column) */
+#dz-list{overflow-x:auto}
+#dz-list .dz-table{width:100%;table-layout:auto}
+#dz-list .dz-table th,#dz-list .dz-table td{width:auto!important;padding:7px 8px;white-space:nowrap}
+#dz-list .dz-table th.dz-gap,#dz-list .dz-table td.dz-gap{display:none}
+#dz-list .dz-table .ck{width:28px!important}
+#dz-list .dz-table td.dz-life{white-space:nowrap}
+#dz-list .dz-table .acts{text-align:right;width:1%!important}
+#dz-list .dz-table th{font-size:11px;letter-spacing:.02em}
+</style>
 </head>
 <body>
 <div class="wrap">
