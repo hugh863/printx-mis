@@ -10,7 +10,7 @@ import { audit } from "./portal";
 export const DATASETS = {
   invoices: { tab: "LT Invoices", label: "Invoices / AR", hint: "Label Traxx invoice list for the year — every invoice, paid or not, with its balance due (an open-AR / aging report also works, but then sales only count open invoices). Drives Accounts Receivable, Sales YTD and job-cost revenue" },
   sales: { tab: "LT Sales", label: "Invoice Product Report (sales by product)", hint: "Optional. Label Traxx Invoice Product Report — when present, Sales YTD / monthly sales come from it" },
-  inventory: { tab: "LT Inventory", label: "Inventory (stock / roll stock)", hint: "Label Traxx stock or inventory report" },
+  inventory: { tab: "LT Inventory", label: "Material inventory (roll stock)", hint: "Label Traxx stock / inventory report — one row per roll or stock item with its description, width and length (or rolls). Drives In Stock on the Material Inventory page" },
   jobcost: { tab: "LT Job Cost", label: "Job cost actuals (optional)", hint: "Label Traxx job cost export by ticket — replaces standard cost on Job Costing for matching tickets" },
 } as const;
 export type DatasetKey = keyof typeof DATASETS;
