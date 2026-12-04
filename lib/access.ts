@@ -3,7 +3,7 @@ export type Role = "admin" | "manager" | "operator";
 export type PageKey =
   | "overview" | "scorecards"
   | "orders" | "prepress" | "urgent" | "shipping"
-  | "production" | "capacity" | "quality" | "people" | "maintenance" | "press-issues" | "dies" | "inventory"
+  | "production" | "capacity" | "quality" | "people" | "maintenance" | "press-issues" | "dies" | "spare-parts" | "inventory"
   | "cash" | "finance" | "sales" | "ar" | "ap" | "jobcost" | "imports"
   | "initiatives" | "users";
 
@@ -25,6 +25,7 @@ export const PAGES: { key: PageKey; href: string; label: string; group: string; 
   { key: "maintenance", href: "/maintenance", label: "Machine Maintenance", group: "Operations", roles: ALL },
   { key: "press-issues", href: "/press-issues", label: "HP Press Issues", group: "Operations", roles: ALL },
   { key: "dies", href: "/dies", label: "Dies & Tooling", group: "Operations", roles: ALL },
+  { key: "spare-parts", href: "/spare-parts", label: "Spare Parts", group: "Operations", roles: ALL },
   { key: "inventory", href: "/inventory", label: "Inventory", group: "Operations", roles: ALL },
   { key: "cash", href: "/accounting", label: "Cash & Overview", group: "Accounting", roles: ADM },
   { key: "finance", href: "/finance", label: "P&L", group: "Accounting", roles: ADM },

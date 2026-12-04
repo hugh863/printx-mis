@@ -13,7 +13,7 @@ let chain: Promise<unknown> = Promise.resolve();
 
 export async function POST(req: Request) {
   const user = await requireApiUser();
-  if (!user || !user.pages.includes("maintenance")) return NextResponse.json({ ok: false, error: "Not allowed" }, { status: 403 });
+  if (!user || !["maintenance", "dies", "spare-parts"].some((p) => user.pages.includes(p as any))) return NextResponse.json({ ok: false, error: "Not allowed" }, { status: 403 });
   const b = await req.json().catch(() => null);
   if (!b || typeof b.fn !== "string" || !PUBLIC_FNS.has(b.fn) || !Array.isArray(b.args)) return NextResponse.json({ ok: false, error: "Bad request" }, { status: 400 });
   if (DEMO) return NextResponse.json({ ok: false, error: "Machine Maintenance needs the live Google Sheet (demo mode)." }, { status: 503 });

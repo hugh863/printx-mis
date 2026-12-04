@@ -250,6 +250,7 @@ td.r,th.r{text-align:right}
 #dz-list .dz-table td.dz-life{white-space:nowrap}
 #dz-list .dz-table .acts{text-align:right;width:1%!important}
 #dz-list .dz-table th{font-size:11px;letter-spacing:.02em}
+/* MIS: scanning only puts a replacement into use */ #die-scan-mode,#die-scan-mach{display:none!important}
 /* MIS: manufacturer / type not used for now */ .dz-mfrcol{display:none!important}
 </style>
 </head>
@@ -2736,12 +2737,12 @@ function dzLifeLine(d){
 }
 
 // ---- scan panel (one persistent element, so the 60-second refresh never eats a half-typed scan) ----
-const DZ_MODES={inuse:"Put into use (retires the old one)", lookup:"Look up (then choose)", out:"Rapid: Out (confirm)"};
+const DZ_MODES={inuse:"Put into use (replaces the one in use)"};
 function dzScanPanel(){
   const sc=DZ.scan;
   if(sc.el && sc.el.isConnected) return sc.el;
   {
-    const inp=h("input",{id:"die-scan",type:"text",autocomplete:"off",autocapitalize:"off",spellcheck:"false",placeholder:"Scan a copy label (DIE-2001-1) — or a die code (DIE-2001)"});
+    const inp=h("input",{id:"die-scan",type:"text",autocomplete:"off",autocapitalize:"off",spellcheck:"false",placeholder:"Scan the QR on the replacement die (DIE-2001-2)"});
     const mode=h("select",{id:"die-scan-mode",title:"What a scan does"}, ...Object.entries(DZ_MODES).map(([k,v])=>h("option",{value:k},v)));
     const mach=h("select",{id:"die-scan-mach",title:"Optional — stored as the copy's last machine"});
     const snd=h("input",{type:"checkbox",checked:sc.sound});
@@ -2770,7 +2771,7 @@ function dzScanPaint(){
   el.querySelector("#die-scan-hint").textContent = sc.mode==="lookup"
     ? "Scan a copy label to choose Move to In Use, Move to In Stock, or Out (retire it). A die code (DIE-2001) looks the die up."
     : sc.mode==="inuse"
-    ? "Each scan of an In Stock copy moves it to In Use. A new copy code is registered by the print rule, then moved to In Use if it landed in stock. Machine is optional."
+    ? "Scan a backup die's QR to put it into use — the die that was in use is retired automatically."
     : "Each scan of a copy opens Out / retire so you can confirm and record its life. Nothing is retired until you confirm.";
   el.querySelector("#die-scan-res").replaceChildren(dzScanResult());
   el.querySelector("#die-scan-recent").replaceChildren(...(sc.recent.length?[h("span",{text:"This session:"})]:[]),
@@ -2977,7 +2978,7 @@ function dzView(){
   const frag=document.createDocumentFragment();
   frag.append(dzScanPanel());
   const inN=dzCopiesIn(), useN=dzCopiesUse();
-  const q=h("input",{type:"search",id:"dz-q",placeholder:"Search die #, size, code, manufacturer, type, location",value:DZ.q});
+  const q=h("input",{type:"search",id:"dz-q",placeholder:"Search die #, size or code",value:DZ.q});
   const fQty=h("select",{id:"dz-fqty"}, h("option",{value:""},"Any quantity"), ...Object.entries(DZ_QTY).map(([k,v])=>h("option",{value:k,selected:k===DZ.fQty},v)));
   const lblBtn=h("button",{class:"btn small",id:"dz-labels",onclick:()=>{ const s=DZ.dies.filter(d=>DZ.sel.has(d.id)); dzOpenLabels(s.length?dzSorted(s):dzFiltered()); }});
   const clrBtn=h("button",{class:"btn small",text:"Clear selection",onclick:()=>{ DZ.sel.clear(); draw(); }});

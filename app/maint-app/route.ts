@@ -29,16 +29,26 @@ const VIEW = `<script>
 (function(){
   var V = "__VIEW__", TOOL = { dies: 1, parts: 1 };
   var css = V === "tooling"
-    ? '#tabs a:not([href="#dies"]):not([href="#parts"]){display:none!important}'
+    ? '#tabs,#importBtn,#logIssueBtn{display:none!important}'
     : '#tabs a[href="#dies"],#tabs a[href="#parts"]{display:none!important}';
   var st = document.createElement("style"); st.textContent = css; document.head.appendChild(st);
+  function title(){
+    if (V !== "tooling") return;
+    var t = document.querySelector("header h1"); if (t) t.textContent = (location.hash || "").slice(1) === "parts" ? "Spare Parts" : "Dies";
+    document.title = t ? t.textContent : document.title;
+  }
   function check(){
     var h = (location.hash || "").slice(1);
+    title();
     if (V === "tooling") {
       if (!h) { history.replaceState(null, "", "#dies"); return; }
       if (!TOOL[h]) { window.top.location.href = "/maintenance#" + h; }
-    } else if (TOOL[h]) { window.top.location.href = "/dies#" + h; }
-    try { window.top.history.replaceState(null, "", window.top.location.pathname + (location.hash || "")); } catch (e) {}
+    } else if (TOOL[h]) { window.top.location.href = h === "parts" ? "/spare-parts" : "/dies"; return; }
+    if (V === "tooling" && TOOL[h]) {
+      var want = h === "parts" ? "/spare-parts" : "/dies";
+      try { if (window.top.location.pathname !== want) { window.top.location.href = want; return; } } catch (e) {}
+    }
+    try { window.top.history.replaceState(null, "", window.top.location.pathname); } catch (e) {}
   }
   window.addEventListener("hashchange", check);
   check();
@@ -48,7 +58,7 @@ const VIEW = `<script>
 export async function GET(req: Request) {
   const user = await requireApiUser();
   const view = new URL(req.url).searchParams.get("view") === "tooling" ? "tooling" : "maint";
-  if (!user || !user.pages.includes(view === "tooling" ? "dies" : "maintenance")) return new Response("Not signed in", { status: 401 });
+  if (!user || !(view === "tooling" ? user.pages.includes("dies") || user.pages.includes("spare-parts") : user.pages.includes("maintenance"))) return new Response("Not signed in", { status: 401 });
   const i = PAGE.search(/<script[\s>]/i);
   let html = i >= 0 ? PAGE.slice(0, i) + SHIM + PAGE.slice(i) : SHIM + PAGE;
   const tail = VIEW.replace("__VIEW__", view);
