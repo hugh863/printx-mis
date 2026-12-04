@@ -11,7 +11,7 @@ export default async function Capacity() {
   await requireUser("capacity");
   const [load, prod] = await Promise.all([safe(getWeeklyLoad), safe(() => getProduction(56))]);
   const weeksLoad = load.data;
-  if (!weeksLoad) return <><PageHeader title="Capacity & Load" /><ErrorCard what="the Weekly Footage tab" error={load.error} /></>;
+  if (!weeksLoad) return <><PageHeader title="Utilization" /><ErrorCard what="the Weekly Footage tab" error={load.error} /></>;
 
   // Demonstrated capacity = average weekly press footage over the last 8 weeks (from PrintOS / PrintBeat)
   const weeks = new Map<string, { label: number; flex: number }>();
@@ -36,7 +36,7 @@ export default async function Capacity() {
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Capacity & Load" subtitle="Scheduled footage by week (Production Schedule › Weekly Footage) against demonstrated press output (HP PrintOS / PrintBeat, last 8 weeks)" />
+      <PageHeader title="Utilization" subtitle="Scheduled footage by week (Production Schedule › Weekly Footage) against demonstrated press output (HP PrintOS / PrintBeat, last 8 weeks)" />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Kpi label="This week scheduled" value={cur ? fmt(cur.metrics["Total"] || 0) + " ft" : "—"} sub={cur ? `${cur.metrics["Total Jobs"] || 0} jobs` : ""} />
         <Kpi label="Avg printed / week" value={fmt(avgCap) + " ft"} sub={`labels ${fmt(avgLabel)} · flex ${fmt(avgFlex)}`} />

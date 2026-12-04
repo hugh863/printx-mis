@@ -19,7 +19,7 @@ export const PAGES: { key: PageKey; href: string; label: string; group: string; 
   { key: "urgent", href: "/urgent", label: "Rush Tracker", group: "Sales & Orders", roles: MGR },
   { key: "shipping", href: "/shipping", label: "Shipping", group: "Sales & Orders", roles: ALL },
   { key: "production", href: "/production", label: "Production", group: "Operations", roles: ALL },
-  { key: "capacity", href: "/capacity", label: "Capacity & Load", group: "Operations", roles: MGR },
+  { key: "capacity", href: "/capacity", label: "Utilization", group: "Operations", roles: MGR },
   { key: "quality", href: "/quality", label: "Quality", group: "Operations", roles: MGR },
   { key: "people", href: "/people", label: "People & Time Cards", group: "Operations", roles: MGR },
   { key: "maintenance", href: "/maintenance", label: "Machine Maintenance", group: "Operations", roles: ALL },
