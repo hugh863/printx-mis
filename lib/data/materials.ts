@@ -10,6 +10,10 @@ import { num } from "../util";
  * falls back to the In Stock column typed into the Weekly Footage tab).
  */
 export const FT_PER_ROLL = Number(process.env.MATERIAL_FT_PER_ROLL || 10000);
+/** Flag a material as low when, after every open order, fewer than this many rolls would be left (or it runs out within LOW_WEEKS). */
+export const LOW_ROLLS = Number(process.env.MATERIAL_LOW_ROLLS || 2);
+export const LOW_WEEKS = Number(process.env.MATERIAL_LOW_WEEKS || 2);
+export type MatStatus = "short" | "low" | "ok" | "idle";
 
 export type Week = { label: string; start: string; end: string };
 export type MaterialRow = {
@@ -118,7 +122,21 @@ export async function getMaterialPlan() {
     const futureNeed = m.byWeek.slice(Math.max(0, cur)).reduce((a, b) => a + b, 0);
     const rollsNeeded = Math.ceil(futureNeed / FT_PER_ROLL);
     const short = Math.max(0, rollsNeeded - stockRolls - onOrder);
-    return { ...m, futureNeed, rollsNeeded, stockRolls, stockFt, onOrder, short, needBy, needByAfterOrders, ltMatches: hits.map(({ it }) => it.name) };
+    // stock left at the end of each week (stock only, then with on-order rolls)
+    let left = stockFt;
+    const remaining = wf.weeks.slice(Math.max(0, cur)).map((_, j) => (left -= m.byWeek[Math.max(0, cur) + j] || 0));
+    const firstOut = remaining.findIndex((x) => x < -1);
+    const weeksCover = futureNeed <= 0 ? null : firstOut < 0 ? remaining.length : firstOut;
+    const rollsLeft = Math.round((stockRolls + onOrder - futureNeed / FT_PER_ROLL) * 10) / 10;
+    const coverPct = futureNeed > 0 ? Math.min(999, Math.round(((stockFt + onOrder * FT_PER_ROLL) / futureNeed) * 100)) : null;
+    const status: MatStatus = futureNeed <= 0 && stockRolls <= 0 ? "idle"
+      : short > 0 ? "short"
+      : futureNeed > 0 && (rollsLeft < LOW_ROLLS || (weeksCover != null && weeksCover < LOW_WEEKS) || !!needBy) ? "low"
+      : futureNeed <= 0 ? "idle" : "ok";
+    const why = status === "short" ? `Short ${short} roll${short === 1 ? "" : "s"} even with on-order rolls`
+      : status === "low" ? (needBy ? `Runs out week of ${needBy.slice(5).replace("-", "/")} unless on-order rolls arrive` : weeksCover != null && weeksCover < LOW_WEEKS ? `Stock covers ${weeksCover} week${weeksCover === 1 ? "" : "s"} of orders` : `Only ${rollsLeft} roll${rollsLeft === 1 ? "" : "s"} left after open orders`)
+      : status === "ok" ? `${rollsLeft} rolls left after open orders` : futureNeed <= 0 && stockRolls > 0 ? "In stock, no open orders" : "";
+    return { ...m, futureNeed, rollsNeeded, stockRolls, stockFt, onOrder, short, needBy, needByAfterOrders, remaining, weeksCover, rollsLeft, coverPct, status, why, ltMatches: hits.map(({ it }) => it.name) };
   });
   const unmatched = lt ? lt.items.filter((_, i) => !used.has(i)) : [];
   return { ...wf, cur, plan, lt: lt ? { importedAt: lt.importedAt, file: lt.file, count: lt.items.length } : null, unmatched, ftPerRoll: FT_PER_ROLL };
