@@ -231,7 +231,9 @@ function diesScan(code, action, machine, opts) {
   if (!res || res.action !== 'inuse' || res.unchanged || !res.die || !res.copy) return res;
   var ss = diesSs_(), d = diesRead_(ss).byId[res.die.id];
   if (!d) return res;
-  var others = (d.copies || []).filter(function (c) { return c.status === DIES_OUT && c.id !== res.copy.id; });
+  // opts.replace: a copy id = retire just that one; 'none' = add as another in-use copy; missing = retire every other in-use copy
+  var rep = opts && opts.replace;
+  var others = rep === 'none' ? [] : (d.copies || []).filter(function (c) { return c.status === DIES_OUT && c.id !== res.copy.id && (!rep || c.id === rep); });
   var retired = [];
   others.forEach(function (c) {
     // Only lives that began with a scan into use count toward lifespan (dies already in use before this process have no known start)
@@ -239,7 +241,7 @@ function diesScan(code, action, machine, opts) {
     retired.push(c.code);
   });
   if (retired.length) {
-    res.retired = retired;
+    res.replaced = retired;
     res.data = diesList();
     res.die = diesPublic_(diesRead_(diesSs_()).byId[d.id]);
   }

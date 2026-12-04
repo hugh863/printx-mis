@@ -2838,7 +2838,21 @@ async function dzHandleScan(code){
   sc.last={kind:"busy",code}; dzScanPaint();
   try{
     const act=sc.mode==="inuse"?"inuse":"lookup";
-    const res=await dzCall("diesScan", code, act, sc.machine||"", {by:S.me||""});
+    const opt={by:S.me||""};
+    if(act==="inuse"){
+      // MIS: ask whether this die replaces one in use or goes into use alongside it
+      let cp=(DZ.copies||[]).find(c=>dzKey(c.code)===dzKey(code));
+      if(!cp && /^DIE-.+-\d+$/i.test(code)){ const lk=await dzCall("diesScan", code, "lookup", "", opt); if(lk && lk.found){ dzApply(lk); cp=lk.copy; } }
+      if(cp && /^in$/i.test(cp.status||"")){
+        const inUse=(DZ.copies||[]).filter(c=>c.dieId===cp.dieId && /^out$/i.test(c.status||""));
+        if(inUse.length){
+          const pick=await misAskReplace(cp, inUse);
+          if(pick===null){ sc.last={kind:"warn",msg:`Cancelled — ${cp.code} was not put into use.`}; dzScanPaint(); return; }
+          opt.replace=pick;
+        }
+      }
+    }
+    const res=await dzCall("diesScan", code, act, sc.machine||"", opt);
     if(!res.found){ sc.last={kind:"unknown",code:res.code||code}; dzFeedback(false); dzRefresh(); return; }
     dzApply(res);
     const d=res.die; sc.recent.unshift(res.copy?res.copy.code:d.code); sc.recent=sc.recent.filter((c,i,a)=>a.indexOf(c)===i).slice(0,12);
@@ -2847,7 +2861,7 @@ async function dzHandleScan(code){
     const copy=res.copy;
     let msg=res.msg||"";
     if(res.registered && !msg) msg=`Registered ${copy&&copy.code||code} as ${dzStatusLabel(copy&&copy.status)}. In stock ${d.qty} · In use ${d.inUse}.`;
-    else if(res.action==="inuse" && !res.unchanged) msg=`${copy&&copy.code||""} is now in use${res.retired&&res.retired.length?` — retired ${res.retired.join(", ")}`:""}. Backups in stock: ${d.qty}.`;
+    else if(res.action==="inuse" && !res.unchanged) msg=`${copy&&copy.code||""} is now in use${res.replaced&&res.replaced.length?` — replaced ${res.replaced.join(", ")} (retired)`:" (added as another in-use die)"}. In use ${d.inUse} · backups ${d.qty}.`;
     else if(res.action==="instock" && !res.unchanged) msg=`Moved ${copy&&copy.code||""} to In Stock. In stock ${d.qty} · In use ${d.inUse}.`;
     sc.last={kind:res.unchanged?"found":"done",id:d.id,copy:copy,msg:msg||undefined};
     dzFeedback(!res.retired); dzRefresh();
@@ -3473,6 +3487,22 @@ if (typeof dzView==="function"){
   dzView=function(){ const f=_misDzView(); try{ f.prepend(misDieSummary()); }catch(e){ console.error(e); } return f; };
 }
 setInterval(()=>{ const box=document.getElementById("mis-die-summary"); if(!box) return; try{ box.replaceWith(misDieSummary()); }catch(e){} }, 3000);
+
+// MIS: "replacing or adding a second die into use?" (resolves to a copy id, 'none' or null = cancel)
+function misAskReplace(cp, inUse){
+  return new Promise(res=>{
+    const done=v=>{ scrim.remove(); res(v); };
+    const scrim=h("div",{style:"position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:9999;display:flex;align-items:flex-start;justify-content:center;padding:80px 16px"});
+    const since=c=>c.inService?` · in use since ${c.inService}`:"";
+    scrim.append(h("div",{class:"card",style:"max-width:520px;width:100%;margin:0"},
+      h("h2",{style:"margin:0 0 4px",text:`Put ${cp.code} into use`}),
+      h("div",{class:"faint",style:"margin-bottom:12px",text:"Is it replacing a die that's in use, or going into use alongside it?"}),
+      ...inUse.map(c=>h("button",{class:"btn primary",style:"display:block;width:100%;margin:6px 0;text-align:left",onclick:()=>done(c.id)},`Replace ${c.code}${since(c)}`)),
+      h("button",{class:"btn",style:"display:block;width:100%;margin:6px 0;text-align:left",onclick:()=>done("none")},`Add as ${inUse.length===1?"a 2nd":"another"} die in use (nothing is retired)`),
+      h("button",{class:"btn ghost",style:"margin-top:6px",onclick:()=>done(null)},"Cancel")));
+    document.body.append(scrim);
+  });
+}
 init();
 })();
 </script>
