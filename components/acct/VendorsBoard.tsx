@@ -21,7 +21,9 @@ export default function VendorsBoard({ vendors, categories, today }: { vendors: 
   const yearAgo = `${Number(today.slice(0, 4)) - 1}${today.slice(4)}`;
   const stale = (d: string) => !d || d < yearAgo;
   const match = (it: Item) => (cat === "All" || it.category === cat) && (!q || [it.vendor, it.material, it.itemNo, it.description, it.family].join(" ").toLowerCase().includes(q.toLowerCase()));
-  const shown = vendors.map((v) => ({ ...v, items: v.items.filter(match) })).filter((v) => v.items.length || (!q && cat === "All"));
+  const supply = vendors.filter((v) => v.items.length);
+  const others = vendors.filter((v) => !v.items.length);
+  const shown = supply.map((v) => ({ ...v, items: v.items.filter(match) })).filter((v) => v.items.length);
   const all = vendors.flatMap((v) => v.items);
   const families = useMemo(() => {
     const m = new Map<string, Item[]>();
@@ -41,9 +43,9 @@ export default function VendorsBoard({ vendors, categories, today }: { vendors: 
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Tile label="Vendors" value={String(vendors.length)} sub={`${counts.length} categories`} from="#1d4ed8" to="#3b82f6" />
+        <Tile label="Material vendors" value={String(supply.length)} sub={`${counts.length} categories`} from="#1d4ed8" to="#3b82f6" />
         <Tile label="Priced items" value={String(all.length)} sub={`${all.filter((i) => i.unit === "MSI").length} priced per MSI`} from="#0f766e" to="#14b8a6" />
-        <Tile label="Open AP with these vendors" value={money(vendors.reduce((s, v) => s + v.open, 0))} sub={`${money(vendors.reduce((s, v) => s + v.paid12, 0))} paid last 12 months`} from="#6d28d9" to="#a78bfa" />
+        <Tile label="Open AP with these vendors" value={money(supply.reduce((s, v) => s + v.open, 0))} sub={`${money(supply.reduce((s, v) => s + v.paid12, 0))} paid last 12 months`} from="#6d28d9" to="#a78bfa" />
         <Tile label="Quotes over a year old" value={String(all.filter((i) => stale(i.quoteDate)).length)} sub="worth re-quoting" from="#b45309" to="#f59e0b" />
       </div>
 
@@ -115,6 +117,13 @@ export default function VendorsBoard({ vendors, categories, today }: { vendors: 
           </section>
         ))}
       </div>
+
+      {others.length > 0 && !q && cat === "All" && (
+        <details className="card p-4">
+          <summary className="cursor-pointer text-sm font-semibold">Other vendors on Accounts Payable ({others.length}) — no price list</summary>
+          <div className="mt-2 flex flex-wrap gap-2 text-sm">{others.map((v) => <button key={v.name} className="rounded-full bg-slate-100 px-3 py-1 hover:bg-slate-200" onClick={() => setEdit({ vendor: v.name, category: "Other", unit: "MSI", quoteDate: today })} title="Add a price item">{v.name}{v.open ? ` · ${money(v.open)} open` : ""}</button>)}</div>
+        </details>
+      )}
 
       {edit && <ItemForm item={edit} vendors={vendors.map((v) => v.name)} categories={categories} families={[...new Set(all.map((i) => i.family).filter(Boolean))]} onClose={() => setEdit(null)} save={save} />}
       {contact && <ContactForm name={contact.name} c={contact.c} onClose={() => setContact(null)} save={save} />}
