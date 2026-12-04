@@ -5,7 +5,7 @@ export type PageKey =
   | "orders" | "prepress" | "urgent" | "shipping"
   | "production" | "capacity" | "quality" | "people" | "maintenance" | "press-issues" | "dies" | "spare-parts" | "inventory"
   | "cash" | "finance" | "sales" | "ar" | "ap" | "jobcost" | "imports"
-  | "initiatives" | "users";
+  | "initiatives" | "users" | "vendors";
 
 const ALL: Role[] = ["admin", "manager", "operator"];
 const MGR: Role[] = ["admin", "manager"];
@@ -32,6 +32,7 @@ export const PAGES: { key: PageKey; href: string; label: string; group: string; 
   { key: "sales", href: "/sales", label: "Sales by Tier", group: "Accounting", roles: ADM },
   { key: "ar", href: "/accounting/ar", label: "Accounts Receivable", group: "Accounting", roles: ADM },
   { key: "ap", href: "/accounting/ap", label: "Accounts Payable", group: "Accounting", roles: ADM },
+  { key: "vendors", href: "/accounting/vendors", label: "Vendors", group: "Accounting", roles: ADM },
   { key: "jobcost", href: "/accounting/job-cost", label: "Job Costing", group: "Accounting", roles: ADM },
   { key: "imports", href: "/accounting/imports", label: "Imports & Migration", group: "Accounting", roles: ADM },
   { key: "initiatives", href: "/initiatives", label: "Initiatives", group: "Strategy", roles: MGR },

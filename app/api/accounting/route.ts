@@ -3,6 +3,7 @@ import { requireApiUser } from "@/lib/apiAuth";
 import type { PageKey } from "@/lib/access";
 import { apBills, apCredits, apVendors, arInvoices, cashBalances, costRates, PAY_METHODS } from "@/lib/data/accounting";
 import { num } from "@/lib/util";
+import { vendorItems } from "@/lib/data/vendors";
 
 const TABLES = {
   bill: { t: apBills, page: "ap" },
@@ -11,11 +12,13 @@ const TABLES = {
   balance: { t: cashBalances, page: "cash" },
   invoice: { t: arInvoices, page: "ar" },
   rate: { t: costRates, page: "jobcost" },
+  vendorItem: { t: vendorItems, page: "vendors" },
 } as const;
 type Key = keyof typeof TABLES;
 
 const MONEY = new Set(["amount", "paidAmount", "chase", "amexCurrent", "amexStatement", "materialPerFt", "inkPerFt", "laborPerFt", "otherPerFt"]);
-const DATE = new Set(["dueDate", "paidDate", "invoiceDate", "date"]);
+const DATE = new Set(["dueDate", "paidDate", "invoiceDate", "date", "quoteDate"]);
+const NUMERIC = new Set(["price", "msiEquiv"]);
 
 function clean(table: Key, data: Record<string, unknown>) {
   const fields = (TABLES[table].t.headers as string[]).filter((h) => h !== "id" && !["updatedBy", "updatedAt", "by", "at"].includes(h));
@@ -27,6 +30,11 @@ function clean(table: Key, data: Record<string, unknown>) {
       const n = num(v);
       if (!Number.isFinite(n)) throw new Error(`${f} must be a number`);
       v = n.toFixed(f.endsWith("PerFt") ? 4 : 2);
+    }
+    if (NUMERIC.has(f) && v !== "") {
+      const n = num(v);
+      if (!Number.isFinite(n)) throw new Error(`${f} must be a number`);
+      v = String(Math.round(n * 10000) / 10000);
     }
     if (DATE.has(f) && v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Error(`${f} must be a date (YYYY-MM-DD)`);
     out[f] = v;
