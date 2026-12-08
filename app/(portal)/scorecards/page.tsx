@@ -29,11 +29,12 @@ const OWNERS: Record<string, string> = {
 const S = (bad: boolean, warn = false): Metric["status"] => (bad ? "bad" : warn ? "warn" : "good");
 
 export default async function Scorecards() {
-  await requireUser("scorecards");
+  const user = await requireUser("scorecards");
+  const acct = user.role === "admin";
   const today = todayDenver();
   const [orders, prod, q, maint, hp, urgent, tc, ar, ap] = await Promise.all([
     safe(() => getOrders({ shipped: true })), safe(() => getProduction(28)), safe(() => getQuality(30)), safe(getMaintenance),
-    safe(getPressIssues), safe(getUrgent), safe(getTimecards), safe(getAR), safe(getAP),
+    safe(getPressIssues), safe(getUrgent), safe(getTimecards), acct ? safe(getAR) : Promise.resolve({ data: null } as any), acct ? safe(getAP) : Promise.resolve({ data: null } as any),
   ]);
   const na = (e?: string): Metric => ({ label: "Data", value: "unavailable", status: "warn", note: e });
 
@@ -105,7 +106,7 @@ export default async function Scorecards() {
     <div className="space-y-5">
       <PageHeader title="Department Scorecards" subtitle="One card per department — the numbers each manager owns" />
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {depts.map((d) => (
+        {depts.filter((d) => acct || d.name !== "Accounting").map((d) => (
           <div key={d.name} className="card p-4">
             <div className="mb-3 flex items-start justify-between">
               <div><div className="font-semibold text-slate-800">{d.name}</div><div className="text-xs text-slate-500">{d.owner}</div></div>

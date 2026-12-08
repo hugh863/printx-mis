@@ -1,7 +1,7 @@
 import "server-only";
 import { defineTable } from "./data/store";
 import { DEMO, SHEETS } from "./config";
-import { OWNER_EMAIL, PAGES, defaultPages, pagesFor, roleFor, type PageKey, type Role } from "./access";
+import { OWNER_EMAIL, PAGES, allowedFor, defaultPages, pagesFor, roleFor, type PageKey, type Role } from "./access";
 
 /**
  * Users & Access, managed by admins on /admin/users and stored in the MIS Data sheet ("Users" tab).
@@ -35,7 +35,7 @@ export async function resolveAccess(email?: string | null): Promise<Access | nul
     const role = (["admin", "manager", "operator"].includes(row.role) ? row.role : "operator") as Role;
     const revoke = new Set(keys(row.revoke));
     const pages = [...new Set([...defaultPages(role), ...keys(row.grant)])].filter((k) => !revoke.has(k));
-    return { role, pages, source: "custom" };
+    return { role, pages: allowedFor(role, pages), source: "custom" };
   }
   const role = roleFor(e);
   if (!role) return null;

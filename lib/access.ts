@@ -69,10 +69,16 @@ function grants(email: string): PageKey[] {
   return [];
 }
 
+/** Accounting pages are admin-only — never granted to managers or operators, even by a per-user grant. */
+export const ADMIN_ONLY = new Set<PageKey>(PAGES.filter((p) => p.group === "Accounting" || p.group === "Admin").map((p) => p.key));
+export function allowedFor(role: Role, keys: PageKey[]): PageKey[] {
+  return role === "admin" ? keys : keys.filter((k) => !ADMIN_ONLY.has(k));
+}
+
 export function pagesFor(role: Role | null, email?: string | null): PageKey[] {
   if (!role) return [];
   const extra = email ? grants(email) : [];
-  return PAGES.filter((p) => p.roles.includes(role) || extra.includes(p.key)).map((p) => p.key);
+  return allowedFor(role, PAGES.filter((p) => p.roles.includes(role) || extra.includes(p.key)).map((p) => p.key));
 }
 
 export function canEditOrders(role: Role | null | undefined) {
