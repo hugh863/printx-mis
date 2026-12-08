@@ -15,7 +15,7 @@ One login for the whole company. Pages read live from the existing Print X Googl
 | Operations | Production | Press Data (PrintOS) › Daily, V12 History, Finisher Daily | all |
 | | Capacity & Load | Production Schedule › Weekly Footage vs PrintOS output | managers |
 | | Quality | Print X Quality + SHIPPED | managers |
-| | People & Time Cards | Finisher Time Card Discrepancies | managers |
+| | Label Traxx Discrepancies | Finisher Time Card Discrepancies | managers |
 | | Machine Maintenance | Print X Machine Maintenance | all |
 | | HP Press Issues | Print X HP Press Issues Log | all |
 | | Dies & Tooling | Machine Maintenance › Dies, Die Copies, Die Orders | all |

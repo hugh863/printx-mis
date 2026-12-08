@@ -8,13 +8,13 @@ import { fmt, pct, short } from "@/lib/util";
 export default async function People() {
   await requireUser("people");
   const { data: t, error } = await safe(getTimecards);
-  if (!t) return <><PageHeader title="People & Time Cards" /><ErrorCard what="time-card data" error={error} /></>;
+  if (!t) return <><PageHeader title="Label Traxx Discrepancies" /><ErrorCard what="time-card data" error={error} /></>;
   const cards = t.operators.reduce((s, o) => s + o.cards, 0);
   const flagged = t.operators.reduce((s, o) => s + o.flagged, 0);
   const last = t.weekly[t.weekly.length - 1];
   return (
     <div className="space-y-5">
-      <PageHeader title="People & Time Cards" subtitle="Finisher Label Traxx time cards checked against HP PrintOS and the Production Schedule · shifts 6am–3pm and 3pm–12am" />
+      <PageHeader title="Label Traxx Discrepancies" subtitle="Finisher Label Traxx time cards checked against HP PrintOS and the Production Schedule · shifts 6am–3pm and 3pm–12am" />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Kpi label="Time-card error rate" value={pct(cards ? flagged / cards : 0, 1)} sub={`${fmt(flagged)} of ${fmt(cards)} cards flagged`} tone={flagged / (cards || 1) > 0.1 ? "warn" : "good"} />
         <Kpi label="This week" value={last ? pct(last.rate, 1) : "—"} sub={last ? `${last.flagged} of ${last.cards} cards · week of ${short(last.week)}` : ""} />

@@ -21,7 +21,7 @@ export const PAGES: { key: PageKey; href: string; label: string; group: string; 
   { key: "production", href: "/production", label: "Production", group: "Operations", roles: ALL },
   { key: "capacity", href: "/capacity", label: "Utilization", group: "Operations", roles: MGR },
   { key: "quality", href: "/quality", label: "Quality", group: "Operations", roles: MGR },
-  { key: "people", href: "/people", label: "People & Time Cards", group: "Operations", roles: MGR },
+  { key: "people", href: "/people", label: "Label Traxx Discrepancies", group: "Operations", roles: MGR },
   { key: "maintenance", href: "/maintenance", label: "Machine Maintenance", group: "Operations", roles: ALL },
   { key: "press-issues", href: "/press-issues", label: "HP Press Issues", group: "Operations", roles: ALL },
   { key: "dies", href: "/dies", label: "Dies & Tooling", group: "Operations", roles: ALL },
